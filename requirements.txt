@@ -1,0 +1,17 @@
+anthropic
+python-dotenv
+requests
+opencv-python
+psutil
+pyautogui
+pyjokes
+pyttsx3
+pywhatkit
+SpeechRecognition
+pyaudio
+wikipedia
+instaloader
+pyperclip
+sympy
+PyDictionary
+googletrans==4.0.0rc1

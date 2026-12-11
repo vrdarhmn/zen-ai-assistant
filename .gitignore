@@ -1,0 +1,15 @@
+# Secrets
+.env
+
+# Personal data Jarvis writes while running
+todo.txt
+voice_notes.txt
+PyWhatKit_DB.txt
+*.png
+*.jpg
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
