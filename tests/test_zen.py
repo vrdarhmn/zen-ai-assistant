@@ -377,6 +377,41 @@ class TestBridge(unittest.TestCase):
             conn.close()
         b.server.close()
 
+    def test_tool_events_carry_their_kind(self):
+        import json
+        import bridge
+        b = bridge.Bridge(port=0)
+        b.server.close()
+        b.ui("tool", "web_search")  # used to fail: "got multiple values for argument 'kind'"
+        msg = json.loads(b.history[-1])
+        self.assertEqual((msg["type"], msg["data"], msg["kind"]), ("tool", "web_search", "search"))
+
+    def test_a_screen_that_hangs_up_at_once_does_not_stop_the_bridge(self):
+        import bridge
+        b = bridge.Bridge(port=0)
+        b.server.close()
+        b.send("state", "idle")  # something to replay
+
+        class Gone:
+            closed = False
+            def setsockopt(self, *args): pass
+            def sendall(self, data): raise ConnectionAbortedError(10053, "aborted")
+            def close(self): self.closed = True
+
+        gone = Gone()
+        arrivals = [gone]
+
+        class Server:
+            def accept(self):
+                if arrivals:
+                    return arrivals.pop(), None
+                raise OSError("closed")
+
+        b.server = Server()
+        b._accept_loop()  # used to crash here, and no screen could ever connect again
+        self.assertTrue(gone.closed)
+        self.assertNotIn(gone, b.clients)
+
 
 class TestFrontendFeatures(TempData):
     """Data the Unity frontend shows: loudness, processes, focus, skills, push-to-talk, tasks."""

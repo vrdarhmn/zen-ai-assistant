@@ -73,7 +73,7 @@ class Bridge:
         self.port = self.server.getsockname()[1]
 
     # ---- sending ------------------------------------------------------------------
-    def send(self, kind, data=None, **extra):
+    def send(self, kind, data=None, /, **extra):  # "/": extras may use any name, even "kind"
         msg = {"type": kind, **({"data": data} if data is not None else {}), **extra}
         if kind in ("you", "zen", "tool"):
             msg["at"] = datetime.datetime.now().strftime("%H:%M")
@@ -118,9 +118,13 @@ class Bridge:
                 return
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             with self.lock:
+                try:
+                    for line in [*self.history, *self.last.values()]:  # bring the new screen up to date at once
+                        conn.sendall(line)
+                except OSError:  # it hung up straight away (a probe, or a screen that crashed): forget it
+                    conn.close()
+                    continue
                 self.clients.append(conn)
-                for line in [*self.history, *self.last.values()]:  # bring the new screen up to date at once
-                    conn.sendall(line)
             threading.Thread(target=self._read_loop, args=(conn,), daemon=True).start()
 
     def _read_loop(self, conn):

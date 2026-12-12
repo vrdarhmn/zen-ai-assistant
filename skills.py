@@ -98,7 +98,7 @@ announcements = queue.Queue()  # messages from timers, spoken by the main loop
 frontend = {"send": None}
 
 
-def publish(kind, data=None, **extra):
+def publish(kind, data=None, /, **extra):
     """Tell the frontend that something happened, e.g. publish("view", "palace")."""
     send = frontend.get("send")
     if send:
@@ -169,7 +169,7 @@ def _data_path(*parts):
 
 def _load_json(name, default):
     try:
-        with open(_data_path(name), encoding="utf-8") as f:
+        with open(_data_path(name), encoding="utf-8-sig") as f:   # -sig: files saved by Notepad start with a BOM
             return json.load(f)
     except (FileNotFoundError, json.JSONDecodeError):
         return default

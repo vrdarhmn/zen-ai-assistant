@@ -82,7 +82,7 @@ def memories():
     for i, m in enumerate(skills._load_json("memory.json", [])):
         items.append({"id": f"m{i}", "kind": "memory", "text": m.get("fact", ""), "date": m.get("saved", "")})
     try:
-        with open(skills._data_path("notes.txt"), encoding="utf-8") as f:
+        with open(skills._data_path("notes.txt"), encoding="utf-8-sig") as f:
             for i, line in enumerate(l.strip() for l in f if l.strip()):
                 stamp = re.match(r"^\[([^\]]+)\]\s*", line)
                 date = stamp.group(1)[:10] if stamp else ""
