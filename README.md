@@ -1,6 +1,6 @@
 # Z.E.N. (Zero-Effort Navigator)
 
-**Zen** is a hands-free AI assistant for Windows, with **Google Gemini** (free tier) as its brain. It has **91 skills**, an animated desktop HUD, a natural voice and a **"Hey Zen"** wake word. It runs your PC, **sees your screen and webcam**, fetches live information, and keeps your tasks, notes, routines and memories. For anything else, Gemini answers, and it can use every one of those skills itself.
+**Zen** is a hands-free AI assistant for Windows, with **Google Gemini** (free tier) as its brain. It has **92 skills**, an animated desktop HUD, a natural voice and a **"Hey Zen"** wake word. It runs your PC, **sees your screen and webcam**, fetches live information, and keeps your tasks, notes, routines and memories. For anything else, Gemini answers, and it can use every one of those skills itself.
 
 > "Hey Zen, what's this error on my screen?" · "Good morning" · "Study mode" · "Remind me to drink water in 20 minutes" · "Is it a good day for a walk?" (Gemini checks the weather, then answers)
 
@@ -8,7 +8,7 @@ Created by **Warda Rehman**.
 
 ## What makes it different
 - **It sees.** Gemini can look at your screen ("explain this error", "summarise this page") or through the webcam ("what am I holding?").
-- **It acts.** Gemini can call any of the 91 skills (and search Google) to get things done, not just talk about them.
+- **It acts.** Gemini can call any of the 92 skills (and search the web quietly, without opening anything) to get things done, not just talk about them.
 - **It's fast.** Common commands are matched instantly and for free. Gemini's answers are spoken sentence by sentence as they stream in, and phrases Zen has said before play instantly from a cache.
 - **It's hands-free.** Say "Hey Zen", then ask follow-ups without the wake word. The wake word runs offline, and saying "Zen" also interrupts it.
 - **It remembers.** Long-term memories, reminders and alarms that survive restarts, focus-time tracking, and routines you create just by asking.
@@ -56,7 +56,7 @@ set PYTHONUTF8=1
 pip install -r requirements.txt
 ```
 
-Connect the brain (free): get a Gemini key at https://aistudio.google.com/apikey (a Google account is enough, no card), copy `.env.example` to `.env` and put the key on the `GEMINI_API_KEY=` line. Without a key, all the built-in commands still work; only open questions need it.
+Connect the brain (free): get a Gemini key at https://aistudio.google.com/apikey (a Google account is enough, no card), copy `.env.example` to `.env` and put the key on the `GEMINI_API_KEY=` line. Without a key, all the built-in commands still work; only open questions need it. The free tier allows about 5 requests a minute per model, so when Zen's main model (Gemini 3.5 Flash) runs out it carries on with Gemini 3.5 Flash-Lite until the main one is free again.
 
 Optional: in `.env` you can also add your own news or weather keys, a default WhatsApp number, or to switch off web search.
 
@@ -123,7 +123,7 @@ Other options:
 ```bash
 python -m unittest discover tests -v
 ```
-67 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, eye contact (with a fake camera; the real webcam is never opened), and Gemini's tool loop (using a fake Gemini, so no internet or quota is used).
+70 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, eye contact (with a fake camera; the real webcam is never opened), and Gemini's tool loop (using a fake Gemini, so no internet or quota is used).
 
 ## Project structure
 | File | Purpose |
@@ -135,10 +135,10 @@ python -m unittest discover tests -v
 | `voice.py` | Neural voice with streaming, parallel synthesis and a phrase cache |
 | `listener.py` | Always-open microphone, wake word, speech to text |
 | `router.py` | Matches spoken commands to skills instantly |
-| `skills.py` | All 91 skills, also offered to Gemini as tools |
+| `skills.py` | All 92 skills, also offered to Gemini as tools |
 | `life.py` | Life and trust tools: predictions, rulebook, forgetting, incognito, time capsules, people, anniversaries, interrupt budget |
 | `eyes.py` | Eye contact: the webcam and MediaPipe find your head so the avatar looks at you (only when you turn it on) |
 | `mind.py` | Free, offline "thinking" for the frontend: the mood of a reply, the 3D memory map, related memories |
-| `brain.py` | Gemini: streaming answers, tool use, vision, Google search, friendly errors (no extra package needed) |
+| `brain.py` | Gemini: streaming answers, tool use, vision, backup models when the free per-minute limit is reached, friendly errors (no extra package needed) |
 | `tests/` | Offline tests |
 | `data/` | Your tasks, notes, memories, routines, reminders, focus log, contacts, screenshots and voice cache (git-ignored, stays on your PC) |

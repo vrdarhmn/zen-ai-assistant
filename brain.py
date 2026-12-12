@@ -14,7 +14,9 @@ extra package is needed.
 import base64
 import json
 import os
+import re
 import socket
+import time
 import urllib.error
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
@@ -24,8 +26,14 @@ import skills
 API = "https://generativelanguage.googleapis.com/v1beta"
 WEB_SEARCH = os.getenv("ZEN_WEB_SEARCH", "on").lower() not in ("off", "0", "false", "no")
 MAX_TOOL_ROUNDS = 8  # stop a runaway chain of tool calls
-# Fast, free models, best first. ZEN_GEMINI_MODEL overrides the choice.
-PREFERRED = ("gemini-3-flash", "gemini-3.0-flash", "gemini-2.5-flash", "gemini-2.0-flash")
+# Fast, free models, best first (gemini-3.5-flash starts speaking in about a second;
+# newer flash models were 15-25 s slower to start on the free tier in Dec 2026).
+# ZEN_GEMINI_MODEL overrides the choice.
+PREFERRED = ("gemini-3.5-flash", "gemini-flash-latest", "gemini-3-flash")
+FALLBACK_MODEL = "gemini-flash-latest"   # Google keeps this name pointing at a current flash model
+# The free tier allows about 5 requests a minute PER MODEL, so when the main model runs out
+# Zen carries on with these (each has its own allowance) until the main one is free again.
+BACKUPS = ("gemini-3.5-flash-lite", "gemini-flash-lite-latest", "gemini-3.1-flash-lite")
 
 # Replies are spoken aloud, so keep them short and free of markdown.
 SYSTEM_PROMPT = (
@@ -40,7 +48,9 @@ SYSTEM_PROMPT = (
     "says what happened, confirm it briefly in your own words. If a tool fails or the "
     "user cancels, say so plainly. For questions about Warda herself, check recall "
     "first, and when she tells you something worth keeping about herself, save it "
-    "with remember. Search the web for recent events or facts you are unsure of. "
+    "with remember. For recent events, results or any fact you are unsure of, use the "
+    "web_search tool (it reads results quietly). Only open things on Warda's screen "
+    "(browser searches, websites, apps) when she asks for that. "
     "Never invent tool results."
 )
 
@@ -51,7 +61,9 @@ NOT_SIGNED_IN = ("I can't reach my brain because there's no Gemini key yet. "
 BAD_KEY = "My Gemini key was refused. Please check the GEMINI_API_KEY line in the dot env file."
 
 _history = []
-_state = {"model": None, "search": WEB_SEARCH, "thinking": True}
+_state = {"model": None, "backups": None, "search": WEB_SEARCH,
+          "think": {},    # per model: "minimal" (default) -> "low" -> None if a model refuses a level
+          "cool": {}}     # model -> time when its per-minute allowance is back
 
 
 def _key():
@@ -64,10 +76,11 @@ def available():
 
 
 class BrainError(Exception):
-    def __init__(self, status, message=""):
+    def __init__(self, status, message="", retry=None):
         super().__init__(message)
         self.status = status
         self.message = message
+        self.retry = retry      # seconds Google asks us to wait (rate limits), if it said
 
 
 def _request(url, body=None, stream=False):
@@ -79,11 +92,17 @@ def _request(url, body=None, stream=False):
     try:
         resp = urllib.request.urlopen(req, timeout=60)
     except urllib.error.HTTPError as e:
+        message, retry = "", None
         try:
-            message = json.loads(e.read().decode("utf-8", "replace")).get("error", {}).get("message", "")
+            error = json.loads(e.read().decode("utf-8", "replace")).get("error", {})
+            message = error.get("message", "")
+            for detail in error.get("details", []):
+                if "RetryInfo" in detail.get("@type", ""):
+                    found = re.match(r"([\d.]+)s", str(detail.get("retryDelay", "")))
+                    retry = float(found.group(1)) if found else None
         except Exception:
-            message = ""
-        raise BrainError(e.code, message) from None
+            pass
+        raise BrainError(e.code, message, retry) from None
     with resp:
         if not stream:
             yield json.loads(resp.read().decode("utf-8"))
@@ -105,16 +124,27 @@ def _model():
             names = [m["name"].split("/", 1)[-1] for m in listing.get("models", [])
                      if "generateContent" in m.get("supportedGenerationMethods", [])]
         except Exception:
-            return "gemini-2.5-flash"   # offline or a hiccup: try a common model, and look again next time
+            return FALLBACK_MODEL   # offline or a hiccup: try a common model, and look again next time
+        _state["backups"] = [b for b in BACKUPS if b in names]
         plain = [n for n in names if not any(w in n for w in ("lite", "image", "tts", "audio", "live", "embedding", "exp"))]
         for want in PREFERRED:
             hit = [n for n in plain if n == want] or [n for n in plain if n.startswith(want)]
             if hit:
                 chosen = sorted(hit, key=lambda n: ("preview" in n, len(n)))[0]
                 break
-        chosen = chosen or next((n for n in plain if "flash" in n), "gemini-2.5-flash")
+        chosen = chosen or next((n for n in plain if "flash" in n), FALLBACK_MODEL)
     _state["model"] = chosen
     return chosen
+
+
+def _active():
+    """The model to ask now: the main one, or a backup while the main one rests. None if all rest."""
+    now = time.time()
+    backups = _state["backups"] if _state["backups"] is not None else list(BACKUPS[:1])
+    for model in [_model()] + [b for b in backups if b != _state["model"]]:
+        if _state["cool"].get(model, 0) <= now:
+            return model
+    return None
 
 
 def warm_up():
@@ -160,12 +190,13 @@ def _tools():
 
 def _thinking(model):
     """Think as little as possible: spoken replies should come fast."""
-    if not _state["thinking"]:
+    level = _state["think"].get(model, "minimal")
+    if not level:
         return None
-    if model.startswith("gemini-2.5-flash"):
+    if model.startswith("gemini-2.5"):
         return {"thinkingBudget": 0}
     if model.startswith("gemini-3"):
-        return {"thinkingLevel": "low"}
+        return {"thinkingLevel": level}
     return None
 
 
@@ -174,11 +205,14 @@ def reset():
     _history.clear()
 
 
-def _stream(on_text):
+def _stream(on_text, model):
     """One streamed request. Text goes to on_text as it arrives.
     Returns (parts, finish_reason, blocked)."""
-    model = _model()
-    body = {"systemInstruction": {"parts": [{"text": SYSTEM_PROMPT}]},
+    import datetime
+    today = datetime.datetime.now().strftime("%A %d %B %Y, %H:%M")
+    system = (SYSTEM_PROMPT + f"\n\nRight now it is {today}. Your own knowledge stops earlier than that, "
+              "so for anything that may have changed, trust tool and search results over your memory.")
+    body = {"systemInstruction": {"parts": [{"text": system}]},
             "contents": _history,
             "tools": _tools(),
             "generationConfig": {"maxOutputTokens": 2048}}
@@ -257,25 +291,47 @@ def ask(prompt, on_tool=None, on_text=None):
         reset()
     _history.append({"role": "user", "parts": [{"text": prompt}]})
     answered = False   # once Gemini has replied, history is only ever appended to
-    retries = rounds = 0
+    retries = rounds = switches = 0
 
     while True:
+        model = _active()
+        if model is None:   # every model used its free allowance for this minute
+            wait = max(1, int(min(_state["cool"].values()) - time.time()))
+            return _fail(answered, f"I've used up my free Gemini questions for the moment. Please try again in {wait} seconds.")
         try:
-            parts, finish, blocked = _stream(on_text)
+            parts, finish, blocked = _stream(on_text, model)
         except BrainError as e:
             text = e.message.lower()
-            # a model that can't combine Google Search with tools, or doesn't take the thinking setting: retry without it
-            if e.status == 400 and retries < 2 and _state["search"] and ("search" in text or "tool" in text):
+            # a model that can't combine Google Search with tools: retry without it
+            if e.status == 400 and retries < 3 and _state["search"] and ("search" in text or "tool" in text):
                 _state["search"], retries = False, retries + 1
                 continue
-            if e.status == 400 and retries < 2 and _state["thinking"] and "think" in text:
-                _state["thinking"], retries = False, retries + 1
+            # Google Search isn't part of Gemini's free tier (its quota is 0): carry on without it.
+            # Zen's own free skills (Wikipedia, news, weather) still cover fresh facts.
+            if e.status == 429 and _state["search"]:
+                _state["search"] = False
                 continue
-            if e.status == 404 and retries < 2 and not os.getenv("ZEN_GEMINI_MODEL"):
-                _state["model"], retries = "gemini-2.5-flash" if _state["model"] != "gemini-2.5-flash" else "gemini-2.0-flash", retries + 1
+            # a model that doesn't take a thinking level: step down to "low", then leave it out
+            if e.status == 400 and retries < 3 and "think" in text and _state["think"].get(model, "minimal"):
+                _state["think"][model] = "low" if _state["think"].get(model, "minimal") == "minimal" else None
+                retries += 1
+                continue
+            # switching models mid-answer: the new one may not accept the old one's signatures
+            if e.status == 400 and "signature" in text and retries < 3:
+                retries += 1
+                for turn in _history:
+                    for part in turn.get("parts", []):
+                        part.pop("thoughtSignature", None)
+                continue
+            if e.status == 404 and switches < 3 and not os.getenv("ZEN_GEMINI_MODEL") and model == _state["model"]:
+                _state["model"], switches = FALLBACK_MODEL if model != FALLBACK_MODEL else "gemini-3.5-flash", switches + 1
                 continue
             if e.status in (401, 403) or (e.status == 400 and "api key" in text):
                 return _fail(answered, BAD_KEY)
+            if e.status == 429 and switches < 6:   # this model's free allowance is used up for now: use the next one
+                _state["cool"][model] = time.time() + (e.retry or 60)
+                switches += 1
+                continue
             if e.status == 429:
                 return _fail(answered, "I've used up my free Gemini questions for the moment. Please try again in a minute.")
             if e.status >= 500:

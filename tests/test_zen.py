@@ -9,6 +9,7 @@ import os
 import re
 import sys
 import tempfile
+import time
 import unittest
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -843,10 +844,13 @@ class TestGeminiBrain(TempData):
         brain.reset()
         self.old = (brain._request, brain._state.copy(), os.environ.get("GEMINI_API_KEY"))
         os.environ["GEMINI_API_KEY"] = "test-key-not-real"
-        brain._state.update(model="gemini-test", search=True, thinking=True)
+        brain._state.update(model="gemini-test", backups=[], search=True, think={}, cool={})
         self.bodies, self.replies = [], []
 
+        self.urls = []
+
         def fake(url, body=None, stream=False):
+            self.urls.append(url)
             self.bodies.append(json.loads(json.dumps(body)))
             reply = self.replies.pop(0)
             if isinstance(reply, Exception):
@@ -910,6 +914,7 @@ class TestGeminiBrain(TempData):
         self.assertEqual(msg["parts"][1], {"inlineData": {"mimeType": "image/jpeg", "data": "QUJD"}})
 
     def test_friendly_errors(self):
+        self.brain._state["search"] = False   # (with search on, a 429 first just turns search off)
         B = self.brain.BrainError
         cases = [(B(429, "quota"), "free Gemini questions"), (B(403, "denied"), "key was refused"),
                  (B(400, "API key not valid"), "key was refused"), (B(503, ""), "trouble"),
@@ -919,12 +924,35 @@ class TestGeminiBrain(TempData):
                 self.replies.append(error)
                 self.assertIn(words, self.brain.ask("hello"))
                 self.assertEqual(self.brain._history, [])   # the unanswered question is dropped
+                self.brain._state["cool"].clear()
 
     def test_retries_without_search_when_the_model_cant_mix_it(self):
         self.replies.append(self.brain.BrainError(400, "Tool use with function calling is unsupported with search"))
         self.replies.append([self.chunk({"text": "Fine."}, finish="STOP")])
         self.assertEqual(self.brain.ask("hello"), "Fine.")
         self.assertNotIn({"googleSearch": {}}, self.bodies[1]["tools"])
+
+    def test_switches_model_when_the_free_allowance_runs_out(self):
+        self.brain._state["backups"] = ["gemini-backup"]
+        self.brain._state["search"] = False
+        self.replies.append(self.brain.BrainError(429, "per minute", retry=40))
+        self.replies.append([self.chunk({"text": "Still here."}, finish="STOP")])
+        self.assertEqual(self.brain.ask("hello"), "Still here.")
+        self.assertIn("gemini-test", self.urls[0])
+        self.assertIn("gemini-backup", self.urls[1])
+        # the main model rests for as long as Google asked, then is used again
+        self.assertGreater(self.brain._state["cool"]["gemini-test"], time.time() + 30)
+        self.assertEqual(self.brain._active(), "gemini-backup")
+        self.brain._state["cool"]["gemini-test"] = 0
+        self.assertEqual(self.brain._active(), "gemini-test")
+
+    def test_all_models_resting_says_how_long(self):
+        self.brain._state["search"] = False
+        self.replies.append(self.brain.BrainError(429, "per minute", retry=30))
+        reply = self.brain.ask("hello")
+        self.assertIn("free Gemini questions", reply)
+        self.assertRegex(reply, r"in (29|30) seconds")
+        self.assertEqual(self.brain._history, [])
 
     def test_no_key_is_explained(self):
         os.environ.pop("GEMINI_API_KEY")
@@ -935,3 +963,27 @@ class TestGeminiBrain(TempData):
     def test_blocked_answer(self):
         self.replies.append([{"promptFeedback": {"blockReason": "SAFETY"}}])
         self.assertIn("can't help", self.brain.ask("something bad"))
+
+
+class TestWebSearch(unittest.TestCase):
+    """web_search reads results as text (nothing opens on screen); a fake page stands in for the web."""
+
+    def test_reads_results_quietly(self):
+        import urllib.request
+        page = ("<a rel='nofollow' href='x' class='result-link'>2026 FIFA World Cup final</a>"
+                "<td class='result-snippet'>Spain beat <b>Argentina</b> 1-0 after extra time.</td>"
+                "<a href='y' class='result-link'>Other</a><td class='result-snippet'>More text &amp; more.</td>")
+
+        class Response:
+            def read(self):
+                return page.encode()
+
+        original, opened = urllib.request.urlopen, []
+        urllib.request.urlopen = lambda req, timeout=None: (opened.append(req.full_url), Response())[1]
+        try:
+            out = skills.web_search("world cup final", count=2)
+        finally:
+            urllib.request.urlopen = original
+        self.assertEqual(opened, ["https://lite.duckduckgo.com/lite/"])
+        self.assertIn("2026 FIFA World Cup final: Spain beat Argentina 1-0 after extra time.", out)
+        self.assertIn("More text & more.", out)

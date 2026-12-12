@@ -29,7 +29,7 @@ class TestBrainLoop(unittest.TestCase):
         brain.reset()
         self.saved = (brain._request, dict(brain._state), os.environ.get("GEMINI_API_KEY"))
         os.environ["GEMINI_API_KEY"] = "test-key-not-real"
-        brain._state.update(model="gemini-test")
+        brain._state.update(model="gemini-test", backups=[], think={}, cool={})
         self.requests = []
 
     def tearDown(self):

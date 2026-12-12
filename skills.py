@@ -618,12 +618,36 @@ def open_path(path):
 # Web search, YouTube, Wikipedia
 # --------------------------------------------------------------------------
 
-@skill("Search Google in the browser.",
+@skill("Open Google's results page in the user's browser. Only when the user asks to open or see a Google search; "
+       "to look something up yourself, use web_search instead.",
        {"query": {"type": "string", "description": "What to search for."}}, required=["query"])
 def google_search(query):
     import webbrowser
     webbrowser.open(f"https://www.google.com/search?q={_q(query)}")
     return f"Here are Google's results for {query}."
+
+
+@skill("Look something up on the web quietly (nothing opens on screen) and get the top results as text. "
+       "Use it for recent events, sports results, prices, people and any fact you're unsure of.",
+       {"query": {"type": "string", "description": "What to look up."},
+        "count": {"type": "integer", "description": "How many results (default 5)."}}, required=["query"])
+def web_search(query, count=5):
+    import html as html_text
+    data = urllib.parse.urlencode({"q": str(query)}).encode()
+    req = urllib.request.Request("https://lite.duckduckgo.com/lite/", data=data, headers={
+        "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131 Safari/537.36"})
+    try:
+        page = urllib.request.urlopen(req, timeout=10).read().decode("utf-8", "replace")
+    except Exception:
+        return "I couldn't reach the web search right now."
+    clean = lambda t: html_text.unescape(re.sub(r"<[^>]+>", "", t)).strip()
+    titles = re.findall(r"class=['\"]result-link['\"][^>]*>(.*?)</a>", page, re.S)
+    snippets = re.findall(r"class=['\"]result-snippet['\"][^>]*>(.*?)</td>", page, re.S)
+    results = [f"{clean(t)}: {clean(s)}" for t, s in zip(titles, snippets) if clean(s)]
+    if not results:
+        return f"The web search found nothing for {query}."
+    n = max(1, min(8, int(_number(count, 5) or 5)))
+    return f"Web results for {query}: " + " | ".join(results[:n])
 
 
 @skill("Show YouTube search results in the browser.",
