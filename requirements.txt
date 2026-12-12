@@ -10,7 +10,8 @@ sympy              # maths
 edge-tts           # natural neural voice (falls back to the Windows voice)
 miniaudio          # low-latency audio playback
 comtypes           # Windows voice (fallback)
-openwakeword       # offline "Hey Zen" wake word
+vosk               # offline "Hey Zen" name spotter
+openwakeword       # optional custom wake-word model
 
 # Optional: each one only powers the skills named here
 pillow             # screenshots and screen vision

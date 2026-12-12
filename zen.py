@@ -112,7 +112,7 @@ class Zen:
                     return True
             except ImportError:
                 pass
-        if self.listener and self.listener.wake_model and self.listener.heard_wake_word():
+        if self.listener and self.listener.offline_wake and self.listener.heard_wake_word():
             self.interrupted = True
             return True
         return False
@@ -195,7 +195,7 @@ class Zen:
         part = "morning" if now.hour < 12 else "afternoon" if now.hour < 18 else "evening"
         self.say(f"Good {part}, Warda! It's {now:%I:%M %p}.".replace(" 0", " "))
         if self.listener and self.listener.wake_word:
-            self.say("Say Hey Zen whenever you need me.")
+            self.say("Just call my name whenever you need me.")
         else:
             self.say("What can I do for you?")
 

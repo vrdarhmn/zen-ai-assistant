@@ -272,6 +272,32 @@ class TestName(unittest.TestCase):
         self.assertIsNone(after_name("the citizen app"))
         self.assertIsNone(after_name(""))
 
+    def test_offline_spotter_reads_recogniser_results(self):
+        import json
+        from listener import NameSpotter
+
+        class FakeRecogniser:
+            """Stands in for Vosk: every chunk 'finishes' a phrase made of these words."""
+            def __init__(self, words):
+                self.words = words
+            def AcceptWaveform(self, frame):
+                return True
+            def Result(self):
+                return json.dumps({"result": [{"word": w} for w in self.words]})
+
+        def spot(words):
+            s = NameSpotter.__new__(NameSpotter)  # skip loading the real speech model
+            s.phrase, s.heard, s.said_more = bytearray(), b"", False
+            s.rec = FakeRecogniser(words)
+            return s.feed(b"\0\0" * 1280), s.said_more, s.heard
+
+        self.assertEqual(spot(["hey", "zen"])[:2], (True, False))           # just "Hey Zen"
+        self.assertEqual(spot(["hey", "zen", "[unk]", "[unk]"])[:2], (True, True))  # + a command
+        self.assertEqual(spot(["zen", "zen"])[:2], (True, False))
+        self.assertEqual(spot(["seven", "[unk]"])[:2], (False, False))      # a soundalike
+        self.assertEqual(spot([])[:2], (False, False))
+        self.assertEqual(len(spot(["zen"])[2]), 2560)  # keeps the phrase's audio for Google
+
     def test_router_ignores_the_name(self):
         self.assertEqual(router.route("hey zen, what time is it").skill, "get_time_and_date")
         cmd = router.route("Zen, add Finish AI assignment to my to do list")
