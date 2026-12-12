@@ -80,9 +80,15 @@ namespace Zen
         {
             var msg = new Dictionary<string, object> { ["type"] = type };
             if (text != null) msg["text"] = text;
+            SendRaw(MiniJson.Write(msg));
+        }
+
+        /// <summary>Send one message that is already JSON.</summary>
+        public void SendRaw(string json)
+        {
             var s = stream;
             if (s == null) return;
-            byte[] bytes = Encoding.UTF8.GetBytes(MiniJson.Write(msg) + "\n");
+            byte[] bytes = Encoding.UTF8.GetBytes(json + "\n");
             try
             {
                 lock (writeLock) s.Write(bytes, 0, bytes.Length);
