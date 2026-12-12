@@ -1,23 +1,25 @@
-# Jarvis: Python Voice Assistant with Claude as its Brain
+# Z.E.N. (Zero-Effort Navigator)
 
-A hands-free assistant for Windows with **71 skills**, an animated desktop HUD, a natural British voice and an offline **"Hey Jarvis"** wake word. It runs your PC, **sees your screen and webcam**, fetches live information, and keeps your tasks, notes, routines and memories. **Claude** handles everything else, and it can use every one of those skills itself.
+**Zen** is a hands-free AI assistant for Windows, with **Claude** as its brain. It has **71 skills**, an animated desktop HUD, a natural voice and a **"Hey Zen"** wake word. It runs your PC, **sees your screen and webcam**, fetches live information, and keeps your tasks, notes, routines and memories. For anything else, Claude answers, and it can use every one of those skills itself.
 
-> "Hey Jarvis, what's this error on my screen?" · "Good morning" · "Study mode" · "Remind me to drink water in 20 minutes" · "Is it a good day for a walk?" (Claude checks the weather, then answers)
+> "Hey Zen, what's this error on my screen?" · "Good morning" · "Study mode" · "Remind me to drink water in 20 minutes" · "Is it a good day for a walk?" (Claude checks the weather, then answers)
+
+Created by **Warda Rehman**.
 
 ## What makes it different
 - **It sees.** Claude can look at your screen ("explain this error", "summarise this page") or through the webcam ("what am I holding?").
 - **It acts.** Claude can call any of the 71 skills (and search the web) to get things done, not just talk about them.
-- **It's fast.** Common commands are matched instantly and for free. Claude's answers are spoken sentence by sentence as they stream in, and phrases Jarvis has said before play instantly from a cache.
-- **It's hands-free.** Say "Hey Jarvis" (detected offline, nothing is sent anywhere until then). Ask follow-ups without the wake word. Say "Hey Jarvis" again to interrupt it.
+- **It's fast.** Common commands are matched instantly and for free. Claude's answers are spoken sentence by sentence as they stream in, and phrases Zen has said before play instantly from a cache.
+- **It's hands-free.** Say "Hey Zen", then ask follow-ups without the wake word. With the offline wake-word model, saying "Hey Zen" also interrupts it.
 - **It remembers.** Long-term memories, reminders and alarms that survive restarts, focus-time tracking, and routines you create just by asking.
 - **It's careful.** Shutting down, emptying the recycle bin, sending WhatsApp messages and clearing tasks always ask "are you sure?" first.
 
 ## How it works
 ```
- "Hey Jarvis" ─► listener.py ─► jarvis.py ─► router.py ──match──► skills.py ─► voice.py speaks
-                                     │                                 ▲
-                                     └──no match──► brain.py (Claude) ─┘ uses skills as tools
- hud.py shows it all: the arc reactor (asleep / listening / thinking / speaking), the conversation,
+ "Hey Zen" ─► listener.py ─► zen.py ─► router.py ──match──► skills.py ─► voice.py speaks
+                                │                                 ▲
+                                └──no match──► brain.py (Claude) ─┘ uses skills as tools
+ hud.py shows it all: the glowing core (asleep / listening / thinking / speaking), the conversation,
  clock, weather, system stats, tasks, reminders and focus time.
 ```
 
@@ -37,7 +39,7 @@ A hands-free assistant for Windows with **71 skills**, an animated desktop HUD, 
 | Fun | "tell me a joke", "flip a coin", "roll a dice" |
 | Vision | "what's on my screen?", "explain this error", "summarise this page", "look at me", "what am I holding?" |
 | Your day | "good morning" (weather, reminders, tasks, headlines), "what's my day like" |
-| Routines | "study mode", "coding mode", "night mode", "create a routine called gaming that opens Steam and Discord" |
+| Routines | "zen mode", "study mode", "coding mode", "night mode", "create a routine called gaming that opens Steam and Discord" |
 | Focus | "start a focus session", "focus for 45 minutes", "how long did I study today?" |
 | Settings | "turn on dark mode", "light mode" |
 | Anything else | Claude answers, and remembers the conversation. Say "new conversation" to start fresh. |
@@ -61,30 +63,36 @@ ant auth login          # or put ANTHROPIC_API_KEY in .env
 Optional: copy `.env.example` to `.env` to add your own news or weather keys, a default WhatsApp number, or to switch off web search.
 
 ## Run
+Double-click **Start Zen.bat**, or:
 ```bash
-python jarvis.py              # the HUD window, with voice
-python jarvis.py --console    # in the terminal, no window
-python jarvis.py --text       # type instead of talking
-python jarvis.py --mute       # don't speak replies
-python jarvis.py --no-wake    # answer every phrase, no "Hey Jarvis" needed
+python zen.py              # the HUD window, with voice
+python zen.py --console    # in the terminal, no window
+python zen.py --text       # type instead of talking
+python zen.py --mute       # don't speak replies
+python zen.py --no-wake    # answer every phrase, no "Hey Zen" needed
 ```
-Say "bye" to stop, "stop" to cut Jarvis off. To see every skill: `python skills.py`.
+Say "bye" to stop, "stop" to cut Zen off. To see every skill: `python skills.py`.
 
-Optional settings for `.env`: `JARVIS_VOICE_NAME` (any edge-tts voice, default `en-GB-RyanNeural`), `JARVIS_VOICE_RATE` (-10 to 10), `JARVIS_NEURAL_VOICE=off` (use the Windows voice), `JARVIS_WAKE_THRESHOLD` (0 to 1, default 0.5; lower is more sensitive), `JARVIS_LANGUAGE` (speech recognition language, default `en-IN`).
+Optional settings for `.env`: `ZEN_VOICE_NAME` (any edge-tts voice, default `en-GB-RyanNeural`), `ZEN_VOICE_RATE` (-10 to 10), `ZEN_NEURAL_VOICE=off` (use the Windows voice), `ZEN_WAKE_THRESHOLD` (0 to 1, default 0.5; lower is more sensitive), `ZEN_LANGUAGE` (speech recognition language, default `en-IN`).
+
+## The "Hey Zen" wake word
+Zen hears its name in one of two ways:
+- **Name spotting (works out of the box).** Zen turns what it hears into text with speech recognition and wakes when you say "Zen". Simple, but it sends nearby speech to Google's speech service to check for the name.
+- **Offline model (recommended).** Train a custom [openWakeWord](https://github.com/dscripka/openWakeWord) model for "hey zen" with its free automatic training notebook (it uses synthetic voices, so no recordings are needed), and save it as `models/hey_zen.onnx`. Zen picks it up automatically: the wake word then runs privately on your laptop, reacts instantly, and can interrupt Zen mid-sentence.
 
 ## Tests
 ```bash
 python -m unittest discover tests -v
 ```
-The tests cover the command router (60 example phrases), maths, tasks, notes, memory, the safety confirmations, and Claude's tool loop (using a fake Claude, so no API cost).
+29 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, and Claude's tool loop (using a fake Claude, so no API cost).
 
 ## Project structure
 | File | Purpose |
 |---|---|
-| `jarvis.py` | The assistant loop: wake word, commands, follow-ups, interruptions, confirmations |
+| `zen.py` | The assistant loop: wake word, commands, follow-ups, interruptions, confirmations |
 | `hud.py` | The animated desktop window |
 | `voice.py` | Neural voice with streaming, parallel synthesis and a phrase cache |
-| `listener.py` | Always-open microphone, offline wake word, speech to text |
+| `listener.py` | Always-open microphone, wake word, speech to text |
 | `router.py` | Matches spoken commands to skills instantly |
 | `skills.py` | All 71 skills, also offered to Claude as tools |
 | `brain.py` | Claude: streaming answers, tool use, vision, web search, error handling |
