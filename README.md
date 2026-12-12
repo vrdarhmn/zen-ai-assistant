@@ -8,7 +8,7 @@ Created by **Warda Rehman**.
 
 ## What makes it different
 - **It sees.** Claude can look at your screen ("explain this error", "summarise this page") or through the webcam ("what am I holding?").
-- **It acts.** Claude can call any of the 75 skills (and search the web) to get things done, not just talk about them.
+- **It acts.** Claude can call any of the 90 skills (and search the web) to get things done, not just talk about them.
 - **It's fast.** Common commands are matched instantly and for free. Claude's answers are spoken sentence by sentence as they stream in, and phrases Zen has said before play instantly from a cache.
 - **It's hands-free.** Say "Hey Zen", then ask follow-ups without the wake word. The wake word runs offline, and saying "Zen" also interrupts it.
 - **It remembers.** Long-term memories, reminders and alarms that survive restarts, focus-time tracking, and routines you create just by asking.
@@ -77,6 +77,18 @@ Say "bye" to stop, "stop" to cut Zen off. To see every skill: `python skills.py`
 
 Optional settings for `.env`: `ZEN_VOICE_NAME` (any edge-tts voice, default `en-GB-RyanNeural`), `ZEN_VOICE_RATE` (-10 to 10), `ZEN_NEURAL_VOICE=off` (use the Windows voice), `ZEN_WAKE_THRESHOLD` (custom wake-word models only: 0 to 1, default 0.5; lower is more sensitive), `ZEN_SPOTTER_MODEL` (folder of a different Vosk model), `ZEN_LANGUAGE` (speech recognition language, default `en-IN`).
 
+## Life and trust tools
+All offline and free (`life.py`):
+- **Prediction ledger.** "I predict I'll finish the report by Friday" or "I'm 80% sure that Ali will win". On the day, Zen asks whether it came true (just say yes or no) and keeps a calibration score that shows if you tend to be over- or under-confident.
+- **Rulebook.** Rules in plain words: "never message my boss without asking", "never shut down the computer", "don't spend over 1000 rupees". Zen checks every action against them, whether you asked for it directly or Claude chose it, and refuses or asks first.
+- **Forget ritual.** "Forget that" or "forget biryani" really deletes the memory, including notes and any cached spoken copies. In the frontend, its star swells and bursts into dust.
+- **Incognito.** "Go incognito": nothing is saved (no memories, notes, predictions, capsules, voice cache or history), and the conversation is dropped when you leave.
+- **Time capsules.** "Time capsule: you did it, when I get my first salary", or "...on 1 January". They open the moment you mention the event, or on the date.
+- **People memory.** "Remember that Ali's sister was in hospital". The next time you mention Ali, Zen gently reminds you to ask.
+- **Anniversaries.** "Three months ago today you told me...", 100 days together, garden milestones.
+- **Interrupt budget.** "Interrupt me at most 3 times a day". Zen holds the rest until you ask "what did I miss?". "Quiet mode" holds everything that isn't urgent; reminders you set always come through.
+- **"Why did you say that?"** Explains which route, tools, memories and rules shaped the last answer (the WHY? button draws it as a graph).
+- **Work mode.** "Start work mode": focus music, quiet mode and a 25-minute focus session.
 ## The Unity frontend
 `unity/` is a Unity 6 project that gives Zen a futuristic 3D interface:
 - **A holographic core** that reacts to Zen's real voice and to your microphone. It's built from tilted rings, a cloud of 520 sparks, orbiting lights, a clock face and a ring of 120 waveform bars. It turns teal when listening, amber and swirling when thinking, and ripples with the voice when speaking.
@@ -109,7 +121,7 @@ Other options:
 ```bash
 python -m unittest discover tests -v
 ```
-41 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, and Claude's tool loop (using a fake Claude, so no API cost).
+54 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, and Claude's tool loop (using a fake Claude, so no API cost).
 
 ## Project structure
 | File | Purpose |
@@ -121,7 +133,8 @@ python -m unittest discover tests -v
 | `voice.py` | Neural voice with streaming, parallel synthesis and a phrase cache |
 | `listener.py` | Always-open microphone, wake word, speech to text |
 | `router.py` | Matches spoken commands to skills instantly |
-| `skills.py` | All 75 skills, also offered to Claude as tools |
+| `skills.py` | All 90 skills, also offered to Claude as tools |
+| `life.py` | Life and trust tools: predictions, rulebook, forgetting, incognito, time capsules, people, anniversaries, interrupt budget |
 | `mind.py` | Free, offline "thinking" for the frontend: the mood of a reply, the 3D memory map, related memories |
 | `brain.py` | Claude: streaming answers, tool use, vision, web search, error handling |
 | `tests/` | Offline tests |
