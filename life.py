@@ -670,7 +670,7 @@ def seal_capsule(message, condition):
         return "I need to know when it should open, like 'when I get my first salary' or 'on 1 January'."
     items = _capsules()
     items.append({"message": str(message).strip(), "condition": cond, "date": due.isoformat() if due else None,
-                  "keywords": keywords, "sealed": _today().isoformat(), "opened": None})
+                  "keywords": keywords, "sealed": _today().isoformat(), "sealed_at": time.time(), "opened": None})
     _save_json("capsules.json", items)
     publish("capsules", capsule_status())
     when = _say_date(due) if due else cond
@@ -854,17 +854,24 @@ def anniversaries(today=None):
 # Hooks the main loop calls
 # --------------------------------------------------------------------------
 
-def after_user_said(text):
-    """Things to say after handling what the user said: capsules that open, people to ask about."""
+def capsules_opened_by(text):
+    """Time capsules that what the user just said opens. Checked first, before Zen answers."""
     if private():
         return []
     out = []
     items = _capsules()
     for c in items:
-        if not c["opened"] and not c["date"] and _matches(c["keywords"], text):
+        just_sealed = c["condition"].lower() in str(text).lower() or time.time() - c.get("sealed_at", 0) < 10
+        if not c["opened"] and not c["date"] and not just_sealed and _matches(c["keywords"], text):
             out.append(_open_capsule(c, items))
-    out.extend(_people_nudges(text))
     return out
+
+
+def after_user_said(text):
+    """Things to say after answering: capsules that open, then people to ask about."""
+    if private():
+        return []
+    return capsules_opened_by(text) + _people_nudges(text)
 
 
 def tick():

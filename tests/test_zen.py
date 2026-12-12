@@ -661,6 +661,12 @@ class TestLife(TempData):
         self.assertEqual([c["message"] for c in capsules], ["keep going you are doing great", "happy new year", "be kind to yourself"])
         self.assertIsNotNone(capsules[1]["date"])
         self.assertIn("3 sealed", self.say("how many time capsules"))
+        # the sentence that seals a capsule mentions its condition, but mustn't open it
+        self.assertEqual(self.life.after_user_said("time capsule: keep going you are doing great when I get my first salary"), [])
+        self.assertEqual(self.life.after_user_said("I got my first salary today"), [])   # sealed seconds ago: not yet
+        for c in capsules:
+            c["sealed_at"] = 0   # pretend time has passed
+        skills._save_json("capsules.json", capsules)
         self.assertEqual(self.life.after_user_said("what's the weather"), [])
         self.assertEqual(self.life.after_user_said("I got my first salary today"),
                          ["A time capsule just opened. You wrote this today, for 'when I get my first salary': keep going you are doing great"])

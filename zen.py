@@ -302,6 +302,9 @@ class Zen:
             self.emit("you", query)
             started = time.perf_counter()
             try:
+                for line in life.capsules_opened_by(query):  # a time capsule opens the moment you say it
+                    self.emit("notify", line)
+                    self.say(line)
                 if not self.handle(query):
                     break
                 for line in life.after_user_said(query):  # capsules that open, people to ask about

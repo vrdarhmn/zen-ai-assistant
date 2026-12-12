@@ -97,7 +97,7 @@ class Bridge:
             self.send("tool", data, kind=mind.tool_kind(data))
             return
         self.send(kind, data)
-        if kind == "you" and data:
+        if kind == "you" and data and not life.private():   # incognito: not even shown as thoughts
             words = [w for w in mind._words(data) if w not in mind.STOP and len(w) > 2]
             if words:
                 self.send("thought", words[:6])
