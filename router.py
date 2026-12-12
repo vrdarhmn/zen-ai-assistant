@@ -131,7 +131,7 @@ ROUTES = [
     (r"\b(?:show|open)(?: me)? (?:the |my )?(?:memory palace|memories|memory map)$|^memory palace$", "memory_palace", {}, {}, None),
     (r"\b(?:show me everything|tell me everything|tour my memories|walk me through (?:my memories|everything)) about (?P<topic>.+)", "memory_tour", {}, {}, None),
     (r"\b(?:how(?:'s| is) my (?:focus )?garden|show (?:me )?my (?:focus )?garden)", "focus_garden", {}, {}, None),
-    (r"\bwhat do you (?:remember|know about me)|\bwhat have you remembered", "recall", {}, {}, None),
+    (r"\bwhat (?:do|did) you (?:remember(?: about)?|know about(?= me\b| my\b))(?: (?:my|me|the)\b)?(?: (?P<query>.+))?|\bwhat have you remembered", "recall", {}, {}, None),
     (r"\bdo you remember\b(?: (?:my |about )?(?P<query>.+))?", "recall", {}, {}, None),
     (r"\bremember (?:that )?(?P<fact>.+)", "remember", {}, {}, None),
     (r"\bforget (?:that |about )?(?P<text>.+)", "forget", {}, {}, None),

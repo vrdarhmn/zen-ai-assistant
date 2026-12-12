@@ -111,6 +111,8 @@ class TestRouter(unittest.TestCase):
         ("read my notes", "read_notes", {}),
         ("remember that my favourite colour is purple", "remember", {"fact": "my favourite colour is purple"}),
         ("what do you remember", "recall", {}),
+        ("what do you remember about my startup", "recall", {"query": "startup"}),
+        ("what do you know about my exam", "recall", {"query": "exam"}),
         ("do you remember my birthday", "recall", {"query": "birthday"}),
         ("send a whatsapp message to ammi saying i'm on my way", "send_whatsapp", {"to": "ammi", "message": "i'm on my way"}),
         ("read my clipboard", "read_clipboard", {}),
@@ -160,6 +162,7 @@ class TestRouter(unittest.TestCase):
         for text in ["who won the cricket world cup in 1992",
                      "write a poem about rain",
                      "explain recursion simply",
+                     "what do you know about quantum physics",
                      "it's about time"]:
             with self.subTest(text=text):
                 self.assertIsNone(router.route(text))
