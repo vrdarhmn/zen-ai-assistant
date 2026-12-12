@@ -24,6 +24,7 @@ namespace Zen
         Backdrop backdrop;
         ThoughtStream thoughts;
         MemoryPalace palace;
+        LifeView lifeView;
         readonly float[] bands = new float[8];
         float voiceLevel, micLevel, levelAt;
         string state = "starting";
@@ -66,6 +67,11 @@ namespace Zen
             palace.Canvas = hud.Root;
             palace.Core = core;
             palace.Post = post;
+            lifeView = new GameObject("LifeView").AddComponent<LifeView>();
+            lifeView.Hud = hud;
+            lifeView.Core = core;
+            lifeView.Post = post;
+            lifeView.Command = SendCommand;
             hud.CompleteTask += index => link.SendRaw($"{{\"type\":\"complete_task\",\"index\":{index}}}");
             hud.SetLinked(false);
             hud.AddMessage("zen", "Interface online. Connecting to my core…");
@@ -127,6 +133,7 @@ namespace Zen
         {
             string type = msg.Str("type");
             msg.TryGetValue("data", out var data);
+            if (lifeView.Handle(type, data)) return;   // rulebook, ledger, capsules, budget, incognito, why
             switch (type)
             {
                 case "state":
@@ -161,6 +168,9 @@ namespace Zen
                     break;
                 case "memory_recalled":
                     if (!msg.Bool("replay")) palace.Recalled(data as List<object>);
+                    break;
+                case "memory_forgotten":
+                    palace.Forget(data as List<object>);
                     break;
                 case "palace_tour":
                     palace.Tour(data as List<object>, msg.Str("topic"));

@@ -27,6 +27,7 @@ namespace Zen
         public RectTransform Root => root;
         public bool InputFocused => input != null && input.isFocused;
         public GardenView Garden { get; private set; }
+        public RectTransform Conversation { get; private set; }
 
         /// <summary>When the memory palace is open, the side panels fade back so the stars have the stage.</summary>
         public bool PalaceMode { get; set; }
@@ -254,6 +255,7 @@ namespace Zen
         void BuildConversation()
         {
             var panel = Rect("Conversation", root);
+            Conversation = panel;
             Place(panel, new Vector2(0, 0), new Vector2(1, 0), new Vector2(0.5f, 0), new Vector2(0, Margin + 70), new Vector2(-(Side + Margin * 2) * 2, 318));
             Group(panel, 0.4f);
             Frame(panel, "07", "TRANSMISSION LOG");
@@ -562,8 +564,11 @@ namespace Zen
         public void Notify(string text)
         {
             if (string.IsNullOrEmpty(text)) return;
-            toastTitle.text = text.ToLowerInvariant().Contains("focus") || text.ToLowerInvariant().Contains("break")
-                ? "FOCUS" : "REMINDER";
+            string low = text.ToLowerInvariant();
+            toastTitle.text = low.StartsWith("a time capsule") ? "TIME CAPSULE OPENED"
+                            : low.Contains("ago today") || low.Contains("since we started") || low.Contains("tasks with me") ? "ANNIVERSARY"
+                            : low.StartsWith("you predicted") ? "PREDICTION CHECK-IN"
+                            : low.Contains("focus") || low.Contains("break") ? "FOCUS" : "REMINDER";
             if (text.StartsWith("Reminder:", StringComparison.OrdinalIgnoreCase)) text = text.Substring(9).Trim();
             toastBody.text = text.Length > 0 ? char.ToUpperInvariant(text[0]) + text.Substring(1) : text;
             toastUntil = Time.time + 7f;
@@ -884,7 +889,7 @@ namespace Zen
             return row;
         }
 
-        Button Button(RectTransform parent, string text, Color color, int size)
+        internal static Button Button(RectTransform parent, string text, Color color, int size)
         {
             var img = Img(text, parent, color.WithAlpha(0.3f));
             Outline(img.rectTransform, color.WithAlpha(0.5f));
@@ -903,7 +908,7 @@ namespace Zen
             return b;
         }
 
-        static void Outline(RectTransform target, Color c)
+        internal static void Outline(RectTransform target, Color c)
         {
             foreach (var (min, max, size) in new[]
             {
@@ -931,14 +936,14 @@ namespace Zen
             intro.Add(g);
         }
 
-        static RectTransform Rect(string name, Transform parent)
+        internal static RectTransform Rect(string name, Transform parent)
         {
             var go = new GameObject(name, typeof(RectTransform));
             go.transform.SetParent(parent, false);
             return (RectTransform)go.transform;
         }
 
-        static void Place(RectTransform rt, Vector2 min, Vector2 max, Vector2 pivot, Vector2 pos, Vector2 size)
+        internal static void Place(RectTransform rt, Vector2 min, Vector2 max, Vector2 pivot, Vector2 pos, Vector2 size)
         {
             rt.anchorMin = min;
             rt.anchorMax = max;
@@ -947,14 +952,14 @@ namespace Zen
             rt.sizeDelta = size;
         }
 
-        static void Stretch(RectTransform rt)
+        internal static void Stretch(RectTransform rt)
         {
             rt.anchorMin = Vector2.zero;
             rt.anchorMax = Vector2.one;
             rt.offsetMin = rt.offsetMax = Vector2.zero;
         }
 
-        static Image Img(string name, Transform parent, Color c)
+        internal static Image Img(string name, Transform parent, Color c)
         {
             var img = Rect(name, parent).gameObject.AddComponent<Image>();
             img.sprite = ZenStyle.WhiteSprite;
@@ -962,7 +967,7 @@ namespace Zen
             return img;
         }
 
-        static RawImage Raw(string name, Transform parent, Texture tex, Color c)
+        internal static RawImage Raw(string name, Transform parent, Texture tex, Color c)
         {
             var img = Rect(name, parent).gameObject.AddComponent<RawImage>();
             img.texture = tex;
@@ -970,7 +975,7 @@ namespace Zen
             return img;
         }
 
-        static Text Label(Transform parent, string text, int size, Color color, TextAnchor anchor, FontStyle style = FontStyle.Normal)
+        internal static Text Label(Transform parent, string text, int size, Color color, TextAnchor anchor, FontStyle style = FontStyle.Normal)
         {
             var t = Rect("Text", parent).gameObject.AddComponent<Text>();
             t.font = ZenStyle.UiFont;

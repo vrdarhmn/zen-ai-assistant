@@ -33,7 +33,7 @@ namespace Zen
         {
             public string id, text, kind, date;
             public Vector3 pos;
-            public float importance, age, flash;
+            public float importance, age, flash, dieStart = -1;
             public Transform t;
             public Renderer core, halo;
             public Text label;
@@ -41,6 +41,8 @@ namespace Zen
         }
 
         readonly List<Star> stars = new List<Star>();
+        readonly List<Star> dying = new List<Star>();   // forgotten: dissolving, then gone
+        ParticleSystem dust;
         readonly Dictionary<string, Star> byId = new Dictionary<string, Star>();
         readonly List<LineRenderer> links = new List<LineRenderer>();
         Transform root;
@@ -80,6 +82,7 @@ namespace Zen
             root.position = Centre;
             beam = Line("Beam", 0.09f);
             BuildDeepField();
+            BuildDissolve();
             path = Line("TourPath", 0.05f);
             BuildOverlay();
         }
@@ -278,6 +281,101 @@ namespace Zen
             Post?.Glitch(0.4f);
         }
 
+        /// <summary>The forget ritual: the camera flies to each forgotten star, it swells, then bursts into dust and is gone.</summary>
+        public void Forget(List<object> ids)
+        {
+            if (ids == null) return;
+            Star first = null;
+            foreach (var id in ids)
+            {
+                if (id == null || !byId.TryGetValue(id.ToString(), out var s) || s.dieStart >= 0) continue;
+                s.dieStart = Time.time;
+                stars.Remove(s);
+                byId.Remove(s.id);
+                dying.Add(s);
+                if (first == null) first = s;
+            }
+            if (first == null) return;
+            if (!Active)
+            {
+                peek = first;
+                peekUntil = Time.time + 3.6f;
+            }
+            Post?.Glitch(0.6f);
+        }
+
+        void BuildDissolve()
+        {
+            var go = new GameObject("Dissolve");
+            go.transform.SetParent(transform, false);
+            dust = go.AddComponent<ParticleSystem>();
+            dust.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
+            var main = dust.main;
+            main.loop = false;
+            main.playOnAwake = false;
+            main.startLifetime = new ParticleSystem.MinMaxCurve(1.2f, 2.8f);
+            main.startSpeed = new ParticleSystem.MinMaxCurve(0.8f, 4.5f);
+            main.startSize = new ParticleSystem.MinMaxCurve(0.08f, 0.26f);
+            main.maxParticles = 800;
+            main.simulationSpace = ParticleSystemSimulationSpace.World;
+            var emission = dust.emission;
+            emission.rateOverTime = 0;
+            var shape = dust.shape;
+            shape.shapeType = ParticleSystemShapeType.Sphere;
+            shape.radius = 0.4f;
+            var noise = dust.noise;
+            noise.enabled = true;
+            noise.strength = 0.6f;
+            var fade = dust.colorOverLifetime;
+            fade.enabled = true;
+            var g = new Gradient();
+            g.SetKeys(new[] { new GradientColorKey(Color.white, 0), new GradientColorKey(Color.white, 1) },
+                      new[] { new GradientAlphaKey(1, 0), new GradientAlphaKey(0, 1) });
+            fade.color = g;
+            go.GetComponent<ParticleSystemRenderer>().sharedMaterial = ZenStyle.Glow(ZenStyle.Dot);
+        }
+
+        void UpdateDying(Quaternion rot)
+        {
+            for (int i = dying.Count - 1; i >= 0; i--)
+            {
+                var s = dying[i];
+                float t = Time.time - s.dieStart;
+                const float Swell = 1.1f, Fade = 1.6f;
+                if (t < Swell)   // it brightens and swells, so you see which one is going
+                {
+                    float k = t / Swell;
+                    s.t.localScale = Vector3.one * (1 + 0.8f * k);
+                    Set(s.halo, Color.Lerp(s.color, Color.white, k), 0.5f + 0.5f * k);
+                    Set(s.core, Color.white * 2.5f, 1);
+                }
+                else
+                {
+                    if (s.label != null && s.label.gameObject.activeSelf)
+                    {
+                        s.label.gameObject.SetActive(false);
+                        var main = dust.main;
+                        main.startColor = new ParticleSystem.MinMaxGradient(s.color, Color.white);
+                        dust.transform.position = Centre + s.pos;
+                        dust.Emit(220);   // and bursts into dust
+                        Post?.Glitch(0.5f);
+                    }
+                    float k = Mathf.Clamp01((t - Swell) / Fade);
+                    s.t.localScale = Vector3.one * (1.8f + 1.5f * k);
+                    Set(s.halo, s.color, 0.6f * (1 - k) * (1 - k));
+                    Set(s.core, Color.white, 1 - k);
+                    if (k >= 1)
+                    {
+                        Destroy(s.t.gameObject);
+                        if (s.label != null) Destroy(s.label.gameObject);
+                        dying.RemoveAt(i);
+                        continue;
+                    }
+                }
+                s.halo.transform.rotation = s.core.transform.rotation = rot;
+            }
+        }
+
         /// <summary>Fly through these memories in order (a guided tour).</summary>
         public void Tour(List<object> ids, string topic)
         {
@@ -338,6 +436,7 @@ namespace Zen
                 s.halo.transform.rotation = s.core.transform.rotation = rot;
             }
 
+            UpdateDying(rot);
             float shown = Away ? 1 : 0;   // the deep field only while we are here, so it never shows behind the core
             Set(deepField, Color.white, shown * 0.9f);
             Set(nebula, Color.Lerp(ZenStyle.Violet, ZenStyle.Cyan, 0.3f), shown * 0.12f);
