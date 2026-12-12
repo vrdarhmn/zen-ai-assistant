@@ -75,6 +75,11 @@ class Speaker:
         """How loud Zen's voice is right now, 0 to 1 (for the frontend's visualiser)."""
         return self.out.level if self.out and self.busy() else 0.0
 
+    @property
+    def bands(self):
+        """Zen's voice right now as 8 frequency bands, low to high, each 0 to 1."""
+        return self.out.bands if self.out and self.busy() else _QUIET
+
     def stop(self):
         """Stop talking now and forget anything still queued."""
         with self.lock:
@@ -152,6 +157,7 @@ class _PcmOut:
         self.samples = array.array("h")
         self.pos = 0
         self.level = 0.0     # loudness of the audio being played, 0..1
+        self.bands = _QUIET  # its spectrum: 8 bands, low to high, each 0..1
         self.lock = threading.Lock()
         self.device = miniaudio.PlaybackDevice(output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1,
                                                sample_rate=SAMPLE_RATE, buffersize_msec=80)
@@ -166,6 +172,7 @@ class _PcmOut:
                 chunk = self.samples[self.pos:self.pos + frames]
                 self.pos += len(chunk)
             self.level = _loudness(chunk)
+            self.bands = _bands(chunk) if self.level > 0.01 else _QUIET
             if len(chunk) < frames:  # nothing (more) to say: silence
                 chunk.extend(array.array("h", bytes(2 * (frames - len(chunk)))))
             frames = yield chunk
@@ -198,6 +205,29 @@ class _PcmOut:
                     break
             time.sleep(0.02)
         time.sleep(0.09)  # let the device's buffer drain
+
+
+_QUIET = [0.0] * 8
+_BAND_EDGES = None
+
+
+def _bands(samples, count=8):
+    """Split audio into `count` frequency bands (80 Hz to 8 kHz, spaced like hearing), each 0..1."""
+    global _BAND_EDGES
+    import numpy as np
+    x = np.frombuffer(samples, dtype=np.int16).astype(np.float32) if not isinstance(samples, np.ndarray) else samples
+    if len(x) < 64:
+        return _QUIET
+    spectrum = np.abs(np.fft.rfft(x * np.hanning(len(x))))
+    freqs = np.fft.rfftfreq(len(x), 1.0 / SAMPLE_RATE)
+    if _BAND_EDGES is None or len(_BAND_EDGES) != count + 1:
+        _BAND_EDGES = np.geomspace(80, 8000, count + 1)
+    out = []
+    for lo, hi in zip(_BAND_EDGES[:-1], _BAND_EDGES[1:]):
+        band = spectrum[(freqs >= lo) & (freqs < hi)]
+        energy = float(np.sqrt(np.mean(band ** 2))) if band.size else 0.0
+        out.append(round(min(1.0, float(np.log1p(energy / 2000.0)) / 4.0), 3))
+    return out
 
 
 def _loudness(samples, step=6):

@@ -130,6 +130,11 @@ class TestRouter(unittest.TestCase):
         ("start a study session on maths homework for 40 minutes", "start_focus", {"minutes": "40", "task": "maths homework"}),
         ("start a focus session for 30 minutes", "start_focus", {"minutes": "30"}),
         ("start a focus session now", "start_focus", {}),
+        ("show my memories", "memory_palace", {}),
+        ("open the memory palace", "memory_palace", {}),
+        ("close memory palace", "close_memory_palace", {}),
+        ("show me everything about my startup idea", "memory_tour", {"topic": "my startup idea"}),
+        ("how's my garden", "focus_garden", {}),
         ("focus for 45 minutes", "start_focus", {"minutes": "45"}),
         ("stop the focus session", "stop_focus", {}),
         ("how long did i study today", "focus_stats", {"period": "today"}),
@@ -410,3 +415,72 @@ class TestFrontendFeatures(TempData):
         rows = bridge.top_processes(3)
         self.assertLessEqual(len(rows), 3)
         self.assertTrue(all({"name", "cpu", "mem"} <= set(r) for r in rows))
+
+
+class TestMind(TempData):
+    """Emotion tagging, the memory palace map, the event bus and the focus garden."""
+
+    def test_emotion(self):
+        import mind
+        happy = mind.emotion("Great work, that's finished!")
+        self.assertGreater(happy["valence"], 0.3)
+        self.assertIn(happy["mood"], ("happy", "excited"))
+        unsure = mind.emotion("I'm not sure, maybe it's on Tuesday?")
+        self.assertLess(unsure["confidence"], 0.6)
+        self.assertEqual(unsure["mood"], "unsure")
+        self.assertEqual(mind.emotion("")["mood"], "calm")
+
+    def test_memory_map_clusters_related_memories(self):
+        import math
+        import mind
+        for fact in ["my startup idea is an app for study groups",
+                     "the startup app needs a study group chat",
+                     "investors for the startup app meet in march",
+                     "my sister's birthday is on 4 may",
+                     "my favourite food is biryani"]:
+            skills.run("remember", {"fact": fact})
+        stars = {s["id"]: s for s in mind.memory_map()}
+        self.assertEqual(len(stars), 5)
+        dist = lambda a, b: math.dist((stars[a]["x"], stars[a]["y"], stars[a]["z"]), (stars[b]["x"], stars[b]["y"], stars[b]["z"]))
+        startup = dist("m0", "m1")
+        self.assertLess(startup, dist("m0", "m4"))      # startup memories sit closer together
+        self.assertGreater(stars["m3"]["importance"], stars["m4"]["importance"] - 0.01)  # birthdays matter
+        self.assertEqual([m["id"] for m in mind.about("startup")], ["m0", "m1", "m2"])
+        self.assertIn("m3", mind.related("When is my sister's birthday?"))
+
+    def test_event_bus_and_tour(self):
+        events = []
+        skills.frontend["send"] = lambda kind, data=None, **extra: events.append((kind, data, extra))
+        try:
+            skills.run("remember", {"fact": "my startup idea is a study app"})
+            skills.run("remember", {"fact": "the startup pitch is on friday"})
+            say = skills.run("memory_tour", {"topic": "startup"})
+            self.assertIn("Today: my startup idea is a study app.", say)
+            self.assertIn(("palace_tour", ["m0", "m1"], {"topic": "startup"}), events)
+            skills.run("recall", {"query": "pitch"})
+            self.assertIn(("memory_recalled", ["m1"], {}), events)
+            skills.run("memory_palace")
+            self.assertIn(("view", "palace", {}), events)
+        finally:
+            skills.frontend["send"] = None
+        skills.publish("view", "core")  # no frontend: quietly ignored
+
+    def test_focus_garden_grows_and_wilts(self):
+        import datetime
+        self.assertEqual(skills.garden_status(), {"growth": 0, "wilt": 0.0, "open": 0})
+        skills.run("add_task", {"task": "read chapter 3"})
+        self.assertIn("garden grew", skills.run("complete_task", {"which": "1"}))
+        self.assertEqual(skills.garden_status()["growth"], 1)
+        old = (datetime.date.today() - datetime.timedelta(days=9)).isoformat()
+        skills._save_json("todo.json", [{"task": "avoided task", "added": old}])
+        self.assertEqual(skills.garden_status()["wilt"], 1.0)
+
+    def test_tool_kinds_and_sky(self):
+        import bridge
+        import mind
+        self.assertEqual(mind.tool_kind("web_search"), "search")
+        self.assertEqual(mind.tool_kind("recall"), "memory")
+        self.assertEqual(mind.tool_kind("send_whatsapp"), "message")
+        self.assertEqual(bridge.sky_of("light rain, 18 degrees"), "rain")
+        self.assertEqual(bridge.sky_of("thunderstorm with rain"), "storm")
+        self.assertEqual(bridge.sky_of("clear sky"), "clear")

@@ -93,6 +93,20 @@ def confirm(question):
 
 announcements = queue.Queue()  # messages from timers, spoken by the main loop
 
+# The event bus: skills publish what happens ("memory_recalled", "view", ...) and the
+# frontend (bridge.py) subscribes by setting frontend["send"]. Without a frontend it's a no-op.
+frontend = {"send": None}
+
+
+def publish(kind, data=None, **extra):
+    """Tell the frontend that something happened, e.g. publish("view", "palace")."""
+    send = frontend.get("send")
+    if send:
+        try:
+            send(kind, data, **extra)
+        except Exception:
+            pass
+
 
 def notify(message):
     """Announce something from a background thread (timers, reminders)."""
@@ -1222,7 +1236,34 @@ def complete_task(which):
         done = matches[0]
         tasks.remove(done)
     _save_json("todo.json", tasks)
-    return f"Nice work! I've ticked off {done['task']}."
+    garden = _load_json("garden.json", {"grown": 0})
+    garden["grown"] = garden.get("grown", 0) + 1
+    garden["last"] = datetime.date.today().isoformat()
+    _save_json("garden.json", garden)
+    publish("garden", garden_status())
+    return f"Nice work! I've ticked off {done['task']}. Your focus garden grew a little."
+
+
+def garden_status():
+    """The focus garden grows with every finished task and wilts while old tasks are avoided."""
+    grown = _load_json("garden.json", {}).get("grown", 0)
+    oldest = 0
+    for t in _load_json("todo.json", []):
+        try:
+            oldest = max(oldest, (datetime.date.today() - datetime.date.fromisoformat(t.get("added", ""))).days)
+        except ValueError:
+            pass
+    wilt = max(0.0, min(1.0, (oldest - 2) / 7))   # starts wilting when a task is 3+ days old
+    return {"growth": grown, "wilt": round(wilt, 2), "open": len(_load_json("todo.json", []))}
+
+
+@skill("Tell the user how their focus garden is doing (it grows as they finish tasks).")
+def focus_garden():
+    g = garden_status()
+    if g["growth"] == 0:
+        return "Your focus garden is just a seed. Finish a task and it will sprout."
+    state = "thriving" if g["wilt"] < 0.2 else "a little droopy, because some tasks have been waiting a while" if g["wilt"] < 0.6 else "wilting: a few tasks have been waiting for days"
+    return f"Your focus garden has grown from {g['growth']} finished task{'s' * (g['growth'] != 1)}, and it's {state}."
 
 
 @skill("Delete every task on the to-do list. Asks the user to confirm first.",
@@ -1271,7 +1312,53 @@ def recall(query=""):
         memories = [m for m in memories if any(w in m["fact"].lower() for w in words)]
     if not memories:
         return "I don't remember anything about that yet." if words else "I haven't saved any memories yet."
+    import mind
+    facts = {m["fact"] for m in memories}
+    publish("memory_recalled", [m["id"] for m in mind.memories() if m["kind"] == "memory" and m["text"] in facts])
     return "I remember: " + " ".join(m["fact"].rstrip(".") + "." for m in memories)
+
+
+@skill("Open the 3D memory palace on screen: every memory and note shown as a star, related ones in "
+       "constellations. Use for 'show my memories' or 'memory palace'.")
+def memory_palace():
+    import mind
+    count = len(mind.memories())
+    publish("view", "palace")
+    if not count:
+        return "Your memory palace is empty for now. Tell me things to remember and they'll appear as stars."
+    return f"Here's your memory palace: {count} memor{'ies' if count != 1 else 'y'}. Related ones cluster together, and older ones drift further out."
+
+
+@skill("Close the memory palace and go back to the main view.")
+def close_memory_palace():
+    publish("view", "core")
+    return "Back to the main view."
+
+
+@skill("Guided tour of everything remembered about a topic, oldest first, lighting up a path through the "
+       "memory palace. Use for 'show me everything about X'.",
+       {"topic": {"type": "string", "description": "What the memories are about, e.g. 'my startup idea'."}},
+       required=["topic"])
+def memory_tour(topic):
+    import mind
+    hits = mind.about(topic)
+    if not hits:
+        return f"I don't have any memories about {topic} yet."
+    publish("palace_tour", [m["id"] for m in hits], topic=str(topic))
+    steps = []
+    for m in hits:
+        when = _friendly_date(m["date"])
+        steps.append(f"{when}: {m['text'].rstrip('.')}." if when else m["text"].rstrip(".") + ".")
+    return f"Here's everything about {topic}, from the beginning. " + " ".join(steps)
+
+
+def _friendly_date(iso):
+    try:
+        d = datetime.date.fromisoformat(str(iso)[:10])
+    except ValueError:
+        return ""
+    days = (datetime.date.today() - d).days
+    return "Today" if days == 0 else "Yesterday" if days == 1 else f"On {d:%d %B}".replace(" 0", " ")
 
 
 @skill("Forget remembered facts that contain some text.",

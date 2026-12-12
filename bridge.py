@@ -20,6 +20,15 @@ Zen -> Unity:
     {"type": "focus",     "data": {"active": true, "task": "maths", "total": 1500, "left": 1320}}
     {"type": "skills",    "data": [{"name": "weather", "description": "..."}, ...]}
     {"type": "notify",    "data": "Time to stretch!"}       a reminder or timer went off
+    {"type": "emotion",   "data": {"valence": 0.6, "arousal": 0.4, "confidence": 0.9, "mood": "happy"}}
+    {"type": "thought",   "data": ["weather", "karachi"]}   what Zen is thinking about (floats up as embers)
+    {"type": "tool",      "data": "web_search", "kind": "search"}   kind: search/memory/document/message/media/time/system
+    {"type": "memories",  "data": [{"id": "m0", "text": "...", "x": 1.2, "y": -0.4, "z": 3.1, "importance": 0.7, "age": 12}, ...]}
+    {"type": "memory_recalled", "data": ["m0", "n3"]}       memories Zen just used (light them up)
+    {"type": "palace_tour", "data": ["m2", "m5"], "topic": "startup"}   fly through these, in order
+    {"type": "view",      "data": "palace"}                 switch view: "palace" or "core"
+    {"type": "garden",    "data": {"growth": 7, "wilt": 0.2, "open": 3}}
+    (weather also carries "sky": clear/cloud/rain/storm/snow/fog, and level carries "bands": 8 values)
     {"type": "hide"} / {"type": "show"}                     step aside for a screenshot
 
 Unity -> Zen:
@@ -40,6 +49,7 @@ import subprocess
 import threading
 import time
 
+import mind
 import skills
 
 HOST = "127.0.0.1"
@@ -47,7 +57,8 @@ PORT = int(os.getenv("ZEN_BRIDGE_PORT", "47800"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 UNITY_APP = os.getenv("ZEN_UNITY_APP", os.path.join(HERE, "unity", "Build", "Zen.exe"))
 LISTEN = "\x00listen"   # same as zen.LISTEN: tells Zen to listen without the wake word
-KEEP = ("state", "stats", "tasks", "reminders", "weather", "procs", "focus", "skills")  # replayed on connect
+KEEP = ("state", "stats", "tasks", "reminders", "weather", "procs", "focus", "skills",
+        "memories", "garden", "emotion")  # replayed on connect
 
 
 class Bridge:
@@ -80,13 +91,31 @@ class Bridge:
                     c.close()
 
     def ui(self, kind, data):
-        """Zen's HUD callback."""
+        """Zen's HUD callback: passes events on, adding meaning the frontend can show."""
+        if kind == "tool":
+            self.send("tool", data, kind=mind.tool_kind(data))
+            return
         self.send(kind, data)
+        if kind == "you" and data:
+            words = [w for w in mind._words(data) if w not in mind.STOP and len(w) > 2]
+            if words:
+                self.send("thought", words[:6])
+        elif kind == "zen" and data:
+            self.send("emotion", mind.emotion(data))
+            try:
+                ids = mind.related(data)
+            except Exception:
+                ids = []
+            if ids:
+                self.send("memory_recalled", ids[:6])
 
     # ---- receiving ----------------------------------------------------------------
     def _accept_loop(self):
         while True:
-            conn, _ = self.server.accept()
+            try:
+                conn, _ = self.server.accept()
+            except OSError:  # the server was closed: stop accepting
+                return
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             with self.lock:
                 self.clients.append(conn)
@@ -180,9 +209,15 @@ class Bridge:
         self.send("focus", focus_status())
 
     def _panels_loop(self):
+        seen = None
         while True:
             try:
                 self._send_panels()
+                self.send("garden", skills.garden_status())
+                stamp = tuple(_mtime(skills._data_path(f)) for f in ("memory.json", "notes.txt"))
+                if stamp != seen:  # memories changed: redraw the palace
+                    seen = stamp
+                    self.send("memories", mind.memory_map())
             except Exception:
                 pass
             time.sleep(2)
@@ -199,12 +234,14 @@ class Bridge:
                 z.listener.level *= 0.6   # fades out when the mic isn't being read
             now_loud = voice > 0.01 or mic > 0.01
             if now_loud or loud:  # keep quiet when silent, but send one last zero
-                self.send("level", None, voice=round(voice, 3), mic=round(mic, 3))
+                bands = z.voice.bands if z and z.voice else []
+                self.send("level", None, voice=round(voice, 3), mic=round(mic, 3), bands=bands)
             loud = now_loud
 
     def _weather_loop(self):
         while True:
-            self.send("weather", skills.as_text(skills.run("weather")))
+            text = skills.as_text(skills.run("weather"))
+            self.send("weather", text, sky=sky_of(text))
             time.sleep(20 * 60)
 
     def _hide_for_screenshot(self):
@@ -215,6 +252,7 @@ class Bridge:
     def start_background(self):
         threading.Thread(target=self._accept_loop, daemon=True, name="bridge").start()
         self.send("skills", skill_list())
+        skills.frontend["send"] = self.send   # skills publish events straight to the screen
         for loop in (self._stats_loop, self._panels_loop, self._weather_loop, self._levels_loop):
             threading.Thread(target=loop, daemon=True).start()
         skills.screen_hooks.update(hide=self._hide_for_screenshot, show=lambda: self.send("show"))
@@ -225,6 +263,24 @@ class Bridge:
         self.zen = zen.Zen(**options, inbox=self.inbox, ui=self.ui)
         self.zen.run()
         self.send("quit")
+
+
+def _mtime(path):
+    try:
+        return os.path.getmtime(path)
+    except OSError:
+        return 0
+
+
+def sky_of(weather_text):
+    """The sky to draw, from a weather sentence: clear, cloud, rain, storm, snow or fog."""
+    t = str(weather_text).lower()
+    for sky, words in (("storm", ("thunder", "storm")), ("snow", ("snow", "sleet")),
+                       ("rain", ("rain", "drizzle", "shower")), ("fog", ("fog", "mist", "haze", "smoke", "dust")),
+                       ("cloud", ("cloud", "overcast"))):
+        if any(w in t for w in words):
+            return sky
+    return "clear"
 
 
 def skill_list():
