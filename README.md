@@ -1,15 +1,15 @@
 # Z.E.N. (Zero-Effort Navigator)
 
-**Zen** is a hands-free AI assistant for Windows, with **Claude** as its brain. It has **71 skills**, an animated desktop HUD, a natural voice and a **"Hey Zen"** wake word. It runs your PC, **sees your screen and webcam**, fetches live information, and keeps your tasks, notes, routines and memories. For anything else, Claude answers, and it can use every one of those skills itself.
+**Zen** is a hands-free AI assistant for Windows, with **Google Gemini** (free tier) as its brain. It has **91 skills**, an animated desktop HUD, a natural voice and a **"Hey Zen"** wake word. It runs your PC, **sees your screen and webcam**, fetches live information, and keeps your tasks, notes, routines and memories. For anything else, Gemini answers, and it can use every one of those skills itself.
 
-> "Hey Zen, what's this error on my screen?" · "Good morning" · "Study mode" · "Remind me to drink water in 20 minutes" · "Is it a good day for a walk?" (Claude checks the weather, then answers)
+> "Hey Zen, what's this error on my screen?" · "Good morning" · "Study mode" · "Remind me to drink water in 20 minutes" · "Is it a good day for a walk?" (Gemini checks the weather, then answers)
 
 Created by **Warda Rehman**.
 
 ## What makes it different
-- **It sees.** Claude can look at your screen ("explain this error", "summarise this page") or through the webcam ("what am I holding?").
-- **It acts.** Claude can call any of the 91 skills (and search the web) to get things done, not just talk about them.
-- **It's fast.** Common commands are matched instantly and for free. Claude's answers are spoken sentence by sentence as they stream in, and phrases Zen has said before play instantly from a cache.
+- **It sees.** Gemini can look at your screen ("explain this error", "summarise this page") or through the webcam ("what am I holding?").
+- **It acts.** Gemini can call any of the 91 skills (and search Google) to get things done, not just talk about them.
+- **It's fast.** Common commands are matched instantly and for free. Gemini's answers are spoken sentence by sentence as they stream in, and phrases Zen has said before play instantly from a cache.
 - **It's hands-free.** Say "Hey Zen", then ask follow-ups without the wake word. The wake word runs offline, and saying "Zen" also interrupts it.
 - **It remembers.** Long-term memories, reminders and alarms that survive restarts, focus-time tracking, and routines you create just by asking.
 - **It's careful.** Shutting down, emptying the recycle bin, sending WhatsApp messages and clearing tasks always ask "are you sure?" first.
@@ -18,7 +18,7 @@ Created by **Warda Rehman**.
 ```
  "Hey Zen" ─► listener.py ─► zen.py ─► router.py ──match──► skills.py ─► voice.py speaks
                                 │                                 ▲
-                                └──no match──► brain.py (Claude) ─┘ uses skills as tools
+                                └──no match──► brain.py (Gemini) ─┘ uses skills as tools
  hud.py shows it all: the glowing core (asleep / listening / thinking / speaking), the conversation,
  clock, weather, system stats, tasks, reminders and focus time.
 ```
@@ -42,7 +42,7 @@ Created by **Warda Rehman**.
 | Routines | "zen mode", "study mode", "coding mode", "night mode", "create a routine called gaming that opens Steam and Discord" |
 | Focus | "start a focus session", "focus for 45 minutes", "how long did I study today?" |
 | Settings | "turn on dark mode", "light mode" |
-| Anything else | Claude answers, and remembers the conversation. Say "new conversation" to start fresh. |
+| Anything else | Gemini answers, and remembers the conversation. Say "new conversation" to start fresh. |
 
 Weather, news, Wikipedia, dictionary, translation and currency all work **without API keys**.
 
@@ -56,11 +56,9 @@ set PYTHONUTF8=1
 pip install -r requirements.txt
 ```
 
-Connect Claude (pick one):
-```bash
-ant auth login          # or put ANTHROPIC_API_KEY in .env
-```
-Optional: copy `.env.example` to `.env` to add your own news or weather keys, a default WhatsApp number, or to switch off web search.
+Connect the brain (free): get a Gemini key at https://aistudio.google.com/apikey (a Google account is enough, no card), copy `.env.example` to `.env` and put the key on the `GEMINI_API_KEY=` line. Without a key, all the built-in commands still work; only open questions need it.
+
+Optional: in `.env` you can also add your own news or weather keys, a default WhatsApp number, or to switch off web search.
 
 ## Run
 Double-click **Start Zen.bat**, or:
@@ -80,7 +78,7 @@ Optional settings for `.env`: `ZEN_VOICE_NAME` (any edge-tts voice, default `en-
 ## Life and trust tools
 All offline and free (`life.py`):
 - **Prediction ledger.** "I predict I'll finish the report by Friday" or "I'm 80% sure that Ali will win". On the day, Zen asks whether it came true (just say yes or no) and keeps a calibration score that shows if you tend to be over- or under-confident.
-- **Rulebook.** Rules in plain words: "never message my boss without asking", "never shut down the computer", "don't spend over 1000 rupees". Zen checks every action against them, whether you asked for it directly or Claude chose it, and refuses or asks first.
+- **Rulebook.** Rules in plain words: "never message my boss without asking", "never shut down the computer", "don't spend over 1000 rupees". Zen checks every action against them, whether you asked for it directly or Gemini chose it, and refuses or asks first.
 - **Forget ritual.** "Forget that" or "forget biryani" really deletes the memory, including notes and any cached spoken copies. In the frontend, its star swells and bursts into dust.
 - **Incognito.** "Go incognito": nothing is saved (no memories, notes, predictions, capsules, voice cache or history), and the conversation is dropped when you leave.
 - **Time capsules.** "Time capsule: you did it, when I get my first salary", or "...on 1 January". They open the moment you mention the event, or on the date.
@@ -125,7 +123,7 @@ Other options:
 ```bash
 python -m unittest discover tests -v
 ```
-59 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, eye contact (with a fake camera; the real webcam is never opened), and Claude's tool loop (using a fake Claude, so no API cost).
+67 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, eye contact (with a fake camera; the real webcam is never opened), and Gemini's tool loop (using a fake Gemini, so no internet or quota is used).
 
 ## Project structure
 | File | Purpose |
@@ -137,10 +135,10 @@ python -m unittest discover tests -v
 | `voice.py` | Neural voice with streaming, parallel synthesis and a phrase cache |
 | `listener.py` | Always-open microphone, wake word, speech to text |
 | `router.py` | Matches spoken commands to skills instantly |
-| `skills.py` | All 91 skills, also offered to Claude as tools |
+| `skills.py` | All 91 skills, also offered to Gemini as tools |
 | `life.py` | Life and trust tools: predictions, rulebook, forgetting, incognito, time capsules, people, anniversaries, interrupt budget |
 | `eyes.py` | Eye contact: the webcam and MediaPipe find your head so the avatar looks at you (only when you turn it on) |
 | `mind.py` | Free, offline "thinking" for the frontend: the mood of a reply, the 3D memory map, related memories |
-| `brain.py` | Claude: streaming answers, tool use, vision, web search, error handling |
+| `brain.py` | Gemini: streaming answers, tool use, vision, Google search, friendly errors (no extra package needed) |
 | `tests/` | Offline tests |
 | `data/` | Your tasks, notes, memories, routines, reminders, focus log, contacts, screenshots and voice cache (git-ignored, stays on your PC) |
