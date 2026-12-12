@@ -21,6 +21,10 @@ namespace Zen
         HoloCore core;
         Hud hud;
         ZenPost post;
+        Backdrop backdrop;
+        ThoughtStream thoughts;
+        MemoryPalace palace;
+        readonly float[] bands = new float[8];
         float voiceLevel, micLevel, levelAt;
         string state = "starting";
         bool wasLinked, startedCore, quitting;
@@ -44,13 +48,24 @@ namespace Zen
             var cam = SetUpCamera();
             core = new GameObject("HoloCore").AddComponent<HoloCore>();
             core.State = "offline";
-            var backdrop = new GameObject("Backdrop").AddComponent<Backdrop>();
+            backdrop = new GameObject("Backdrop").AddComponent<Backdrop>();
             backdrop.Core = core;
             hud = new GameObject("Interface").AddComponent<Hud>();
             hud.Build(cam);
             hud.Command += SendCommand;
             hud.Stop += () => link.Send("stop");
             hud.Listen += StartListening;
+            hud.Palace += () => palace.Toggle();
+
+            thoughts = new GameObject("ThoughtStream").AddComponent<ThoughtStream>();
+            thoughts.Cam = cam;
+            thoughts.Canvas = hud.Root;
+            thoughts.Core = core;
+            palace = new GameObject("MemoryPalace").AddComponent<MemoryPalace>();
+            palace.Cam = cam;
+            palace.Canvas = hud.Root;
+            palace.Core = core;
+            palace.Post = post;
             hud.CompleteTask += index => link.SendRaw($"{{\"type\":\"complete_task\",\"index\":{index}}}");
             hud.SetLinked(false);
             hud.AddMessage("zen", "Interface online. Connecting to my core…");
@@ -98,8 +113,12 @@ namespace Zen
             core.Voice = fresh ? voiceLevel : 0;
             core.Mic = fresh ? micLevel : 0;
             core.FocusProgress = hud.FocusProgress;
+            for (int i = 0; i < bands.Length; i++)   // the voice spectrum fades out when it stops arriving
+                core.Bands[i] = fresh ? bands[i] : Mathf.MoveTowards(core.Bands[i], 0, Time.deltaTime * 3);
+            hud.PalaceMode = palace.Active;
 
             if (Input.GetKeyDown(KeyCode.F11)) Screen.fullScreen = !Screen.fullScreen;
+            if (Input.GetKeyDown(KeyCode.M) && !hud.InputFocused) palace.Toggle();
             bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
             if (ctrl && Input.GetKeyDown(KeyCode.Space)) StartListening();
         }
@@ -120,6 +139,38 @@ namespace Zen
                     voiceLevel = (float)msg.Num("voice");
                     micLevel = (float)msg.Num("mic");
                     levelAt = Time.time;
+                    Array.Clear(bands, 0, bands.Length);
+                    if (msg.TryGetValue("bands", out var b) && b is List<object> list)
+                        for (int i = 0; i < list.Count && i < bands.Length; i++)
+                            bands[i] = list[i] is double d ? (float)d : 0;
+                    break;
+                case "emotion":
+                    if (data is Dictionary<string, object> e)
+                    {
+                        core.Valence = (float)e.Num("valence");
+                        core.Arousal = (float)e.Num("arousal", 0.3);
+                        core.Confidence = (float)e.Num("confidence", 1);
+                        hud.SetMood(e.Str("mood"), core.Confidence);
+                    }
+                    break;
+                case "thought":
+                    if (data is List<object> words) thoughts.Think(words);
+                    break;
+                case "memories":
+                    palace.SetMemories(data as List<object>);
+                    break;
+                case "memory_recalled":
+                    if (!msg.Bool("replay")) palace.Recalled(data as List<object>);
+                    break;
+                case "palace_tour":
+                    palace.Tour(data as List<object>, msg.Str("topic"));
+                    break;
+                case "view":
+                    palace.Show((data as string) == "palace");
+                    break;
+                case "garden":
+                    if (data is Dictionary<string, object> g)
+                        hud.Garden.Set((int)g.Num("growth"), (float)g.Num("wilt"), (int)g.Num("open"));
                     break;
                 case "procs":
                     hud.SetProcesses(data as List<object>);
@@ -137,7 +188,10 @@ namespace Zen
                 case "you":
                 case "zen":
                 case "tool":
-                    hud.AddMessage(type, data as string, msg.Str("at", null), msg.Bool("replay"));
+                    bool replay = msg.Bool("replay");
+                    hud.AddMessage(type, data as string, msg.Str("at", null), replay);
+                    if (!replay && type == "tool") thoughts.Tool(data as string, msg.Str("kind", "system"));
+                    if (!replay && type == "zen") core.Burst();
                     break;
                 case "stats":
                     if (data is Dictionary<string, object> stats) hud.SetStats(stats);
@@ -150,6 +204,7 @@ namespace Zen
                     break;
                 case "weather":
                     hud.SetWeather(data as string ?? "");
+                    backdrop.SetSky(msg.Str("sky", "clear"));
                     break;
                 case "hide":
                     WindowControl.Minimise();
