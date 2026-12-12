@@ -350,7 +350,13 @@ class TestBridge(unittest.TestCase):
         f = c.makefile("rb")
         self.assertEqual(json.loads(f.readline()), {"type": "state", "data": "idle"})  # ...replayed on connect
         b.send("zen", "Hello")
-        self.assertEqual(json.loads(f.readline()), {"type": "zen", "data": "Hello"})
+        msg = json.loads(f.readline())
+        self.assertEqual((msg["type"], msg["data"]), ("zen", "Hello"))
+        self.assertRegex(msg["at"], r"^\d\d:\d\d$")
+        # a screen that connects later gets the conversation so far, marked as a replay
+        late = socket.create_connection(("127.0.0.1", b.port), timeout=3).makefile("rb")
+        replay = json.loads(late.readline())
+        self.assertEqual((replay["data"], replay["replay"]), ("Hello", True))
         c.sendall(b'{"type": "command", "text": " study mode "}\nnot json\n')
         self.assertEqual(b.inbox.get(timeout=3), "study mode")
         c.close()

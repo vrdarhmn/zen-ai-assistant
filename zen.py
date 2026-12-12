@@ -156,6 +156,7 @@ class Zen:
         self.done_speaking()
         self._announce()
         if self.text_mode:
+            self.emit("state", "idle")
             return self._typed()
         typed = self._poll()
         if typed:

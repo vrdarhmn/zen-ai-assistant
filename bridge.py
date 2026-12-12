@@ -22,6 +22,8 @@ Unity -> Zen:
     {"type": "stop"}
 """
 
+import collections
+import datetime
 import json
 import os
 import queue
@@ -44,6 +46,7 @@ class Bridge:
         self.clients = []
         self.lock = threading.Lock()
         self.last = {}               # latest message of each kind, replayed to new clients
+        self.history = collections.deque(maxlen=40)  # recent conversation, replayed too
         self.zen = None
         self.server = socket.create_server((HOST, port))
         self.port = self.server.getsockname()[1]
@@ -51,10 +54,14 @@ class Bridge:
     # ---- sending ------------------------------------------------------------------
     def send(self, kind, data=None, **extra):
         msg = {"type": kind, **({"data": data} if data is not None else {}), **extra}
+        if kind in ("you", "zen", "tool"):
+            msg["at"] = datetime.datetime.now().strftime("%H:%M")
         line = (json.dumps(msg, ensure_ascii=False, default=str) + "\n").encode("utf-8")
         with self.lock:
             if kind in ("state", "stats", "tasks", "reminders", "weather"):
                 self.last[kind] = line
+            elif kind in ("you", "zen", "tool"):
+                self.history.append(json.dumps({**msg, "replay": True}, ensure_ascii=False, default=str).encode("utf-8") + b"\n")
             for c in list(self.clients):
                 try:
                     c.sendall(line)
@@ -72,7 +79,7 @@ class Bridge:
             conn.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
             with self.lock:
                 self.clients.append(conn)
-                for line in self.last.values():  # bring the new screen up to date at once
+                for line in [*self.history, *self.last.values()]:  # bring the new screen up to date at once
                     conn.sendall(line)
             threading.Thread(target=self._read_loop, args=(conn,), daemon=True).start()
 
