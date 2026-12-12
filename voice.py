@@ -70,6 +70,11 @@ class Speaker:
     def busy(self):
         return self.pending > 0
 
+    @property
+    def level(self):
+        """How loud Zen's voice is right now, 0 to 1 (for the frontend's visualiser)."""
+        return self.out.level if self.out and self.busy() else 0.0
+
     def stop(self):
         """Stop talking now and forget anything still queued."""
         with self.lock:
@@ -146,6 +151,7 @@ class _PcmOut:
         import miniaudio
         self.samples = array.array("h")
         self.pos = 0
+        self.level = 0.0     # loudness of the audio being played, 0..1
         self.lock = threading.Lock()
         self.device = miniaudio.PlaybackDevice(output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1,
                                                sample_rate=SAMPLE_RATE, buffersize_msec=80)
@@ -159,6 +165,7 @@ class _PcmOut:
             with self.lock:
                 chunk = self.samples[self.pos:self.pos + frames]
                 self.pos += len(chunk)
+            self.level = _loudness(chunk)
             if len(chunk) < frames:  # nothing (more) to say: silence
                 chunk.extend(array.array("h", bytes(2 * (frames - len(chunk)))))
             frames = yield chunk
@@ -191,6 +198,15 @@ class _PcmOut:
                     break
             time.sleep(0.02)
         time.sleep(0.09)  # let the device's buffer drain
+
+
+def _loudness(samples, step=6):
+    """Rough loudness of 16-bit audio, 0..1: root mean square of every `step`-th sample."""
+    picked = samples[::step]
+    if not picked:
+        return 0.0
+    rms = (sum(x * x for x in picked) / len(picked)) ** 0.5
+    return min(1.0, rms / 6000)
 
 
 def _speakable(text):

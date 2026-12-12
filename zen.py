@@ -37,6 +37,7 @@ brain = None  # loaded in the background at start-up (importing the SDK takes a 
 
 EXIT_WORDS = {"exit", "goodbye", "good bye", "quit", "bye", "you can sleep", "ok goodbye", "okay goodbye",
               "go to sleep", "bye zen", "goodbye zen", "shut down zen", "exit zen"}
+LISTEN = "\x00listen"   # sent by the frontend's mic button: listen now, no wake word needed
 YES_WORDS = ("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "do it", "go ahead", "confirm", "haan", "ji")
 
 
@@ -120,7 +121,9 @@ class Zen:
     def _announce(self):
         """Speak timers and reminders that went off."""
         while not skills.announcements.empty():
-            self.say(skills.announcements.get())
+            message = skills.announcements.get()
+            self.emit("notify", message)
+            self.say(message)
             self.done_speaking()
 
     # ---- listening --------------------------------------------------------------
@@ -152,7 +155,21 @@ class Zen:
         return text
 
     def next_command(self):
-        """Wait for the next command: typed, a follow-up, or "Hey Zen" + speech."""
+        """Wait for the next command: typed, a follow-up, "Hey Zen" + speech, or the mic button."""
+        text = self._wait_for_command()
+        return self._listen_now() if text == LISTEN else text
+
+    def _listen_now(self):
+        """Push-to-talk: listen straight away, without the wake word."""
+        if not self.listener:
+            self.say("My microphone is off in typing mode.")
+            return ""
+        if self.voice:
+            self.voice.stop()
+        _chime()
+        return self._hear()
+
+    def _wait_for_command(self):
         self.done_speaking()
         self._announce()
         if self.text_mode:
@@ -180,6 +197,8 @@ class Zen:
             self.say(question if attempt == 0 else "Sorry, I didn't catch that. " + question)
             self.done_speaking()
             answer = self._typed() if self.text_mode else (self._poll() or self._hear())
+            if answer == LISTEN:
+                answer = self._listen_now()
             if answer:
                 self.emit("you", answer)
                 return answer

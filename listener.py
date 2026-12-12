@@ -12,6 +12,7 @@ Three ways to hear "Hey Zen", best first:
   recognition and Zen wakes when it contains "Zen".
 """
 
+import array
 import json
 import os
 import re
@@ -111,6 +112,7 @@ class Listener:
         print("(Calibrating the microphone, please stay quiet for a second...)")
         self.recognizer.adjust_for_ambient_noise(self.mic, duration=0.8)
         self.wake_model = self.spotter = None
+        self.level = 0.0   # microphone loudness while waiting for the wake word, 0..1
         if use_wake_word:
             self.wake_model = self._load_wake_model()
             if not self.wake_model:
@@ -149,6 +151,8 @@ class Listener:
         if not self.offline_wake:
             return False
         frame = self.mic.stream.read(FRAME)
+        samples = array.array("h", frame)[::8]
+        self.level = min(1.0, (sum(x * x for x in samples) / max(1, len(samples))) ** 0.5 / 4000)
         if self.spotter:
             return self.spotter.feed(frame)
         import numpy as np

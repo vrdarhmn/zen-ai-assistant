@@ -15,11 +15,19 @@ Zen -> Unity:
     {"type": "tasks",     "data": ["Finish lab report", ...]}
     {"type": "reminders", "data": [{"time": "5:30 PM", "label": "stretch"}], "focus_week": "2 hours"}
     {"type": "weather",   "data": "Karachi: 31°C, clear sky..."}
+    {"type": "level",     "voice": 0.42, "mic": 0.0}        loudness, 20 times a second while there is sound
+    {"type": "procs",     "data": [{"name": "chrome.exe", "cpu": 12.5, "mem": 820}, ...]}
+    {"type": "focus",     "data": {"active": true, "task": "maths", "total": 1500, "left": 1320}}
+    {"type": "skills",    "data": [{"name": "weather", "description": "..."}, ...]}
+    {"type": "notify",    "data": "Time to stretch!"}       a reminder or timer went off
     {"type": "hide"} / {"type": "show"}                     step aside for a screenshot
 
 Unity -> Zen:
     {"type": "command", "text": "study mode"}
+    {"type": "listen"}                                       mic button: listen now, no wake word
+    {"type": "complete_task", "index": 2}                    tick off a task (1 = first)
     {"type": "stop"}
+    {"type": "quit"}                                         the window was closed
 """
 
 import collections
@@ -38,6 +46,8 @@ HOST = "127.0.0.1"
 PORT = int(os.getenv("ZEN_BRIDGE_PORT", "47800"))
 HERE = os.path.dirname(os.path.abspath(__file__))
 UNITY_APP = os.getenv("ZEN_UNITY_APP", os.path.join(HERE, "unity", "Build", "Zen.exe"))
+LISTEN = "\x00listen"   # same as zen.LISTEN: tells Zen to listen without the wake word
+KEEP = ("state", "stats", "tasks", "reminders", "weather", "procs", "focus", "skills")  # replayed on connect
 
 
 class Bridge:
@@ -58,7 +68,7 @@ class Bridge:
             msg["at"] = datetime.datetime.now().strftime("%H:%M")
         line = (json.dumps(msg, ensure_ascii=False, default=str) + "\n").encode("utf-8")
         with self.lock:
-            if kind in ("state", "stats", "tasks", "reminders", "weather"):
+            if kind in KEEP:
                 self.last[kind] = line
             elif kind in ("you", "zen", "tool"):
                 self.history.append(json.dumps({**msg, "replay": True}, ensure_ascii=False, default=str).encode("utf-8") + b"\n")
@@ -105,21 +115,42 @@ class Bridge:
             msg = json.loads(line.decode("utf-8-sig"))
         except ValueError:
             return
-        if msg.get("type") == "command" and str(msg.get("text", "")).strip():
+        kind = msg.get("type")
+        if kind == "command" and str(msg.get("text", "")).strip():
             self.inbox.put(str(msg["text"]).strip())
-        elif msg.get("type") == "quit":  # the window was closed: close Zen too
+        elif kind == "listen":
+            self.inbox.put(LISTEN)
+        elif kind == "complete_task":
+            threading.Thread(target=self._complete_task, args=(msg.get("index"),), daemon=True).start()
+        elif kind == "quit":  # the window was closed: close Zen too
             os._exit(0)
-        elif msg.get("type") == "stop" and self.zen:
+        elif kind == "stop" and self.zen:
             self.zen.stop_requested.set()
             if self.zen.voice:
                 self.zen.voice.stop()
+
+    def _complete_task(self, index):
+        try:
+            which = str(int(index))
+        except (TypeError, ValueError):
+            return
+        result = skills.run("complete_task", {"which": which})
+        self.send("zen", result)
+        self._send_panels()
 
     # ---- live panels --------------------------------------------------------------
     def _stats_loop(self):
         import psutil
         last_net, last_t = psutil.net_io_counters(), time.time()
+        tick = 0
         while True:
             time.sleep(1)
+            tick += 1
+            if tick % 2 == 0:
+                try:
+                    self.send("procs", top_processes())
+                except Exception:
+                    pass
             try:
                 net, t = psutil.net_io_counters(), time.time()
                 dt = max(t - last_t, 0.001)
@@ -137,19 +168,37 @@ class Bridge:
             except Exception:
                 pass
 
+    def _send_panels(self):
+        tasks = [t["task"] for t in skills._load_json("todo.json", [])][:8]
+        upcoming = sorted(skills._timers, key=lambda e: e["due"])[:6]
+        reminders = [{"time": f"{e['due']:%I:%M %p}".lstrip("0"), "label": e["label"]} for e in upcoming]
+        week = skills._focus_minutes(datetime.date.today() - datetime.timedelta(days=6))
+        self.send("tasks", tasks)
+        self.send("reminders", reminders, focus_week=skills._span(week * 60) if week else "")
+        self.send("focus", focus_status())
+
     def _panels_loop(self):
-        import datetime
         while True:
             try:
-                tasks = [t["task"] for t in skills._load_json("todo.json", [])][:8]
-                upcoming = sorted(skills._timers, key=lambda e: e["due"])[:6]
-                reminders = [{"time": f"{e['due']:%I:%M %p}".lstrip("0"), "label": e["label"]} for e in upcoming]
-                week = skills._focus_minutes(datetime.date.today() - datetime.timedelta(days=6))
-                self.send("tasks", tasks)
-                self.send("reminders", reminders, focus_week=skills._span(week * 60) if week else "")
+                self._send_panels()
             except Exception:
                 pass
             time.sleep(2)
+
+    def _levels_loop(self):
+        """Voice and microphone loudness for the visualiser, 20 times a second while there's sound."""
+        loud = False
+        while True:
+            time.sleep(0.05)
+            z = self.zen
+            voice = z.voice.level if z and z.voice else 0.0
+            mic = z.listener.level if z and z.listener else 0.0
+            if z and z.listener:
+                z.listener.level *= 0.6   # fades out when the mic isn't being read
+            now_loud = voice > 0.01 or mic > 0.01
+            if now_loud or loud:  # keep quiet when silent, but send one last zero
+                self.send("level", None, voice=round(voice, 3), mic=round(mic, 3))
+            loud = now_loud
 
     def _weather_loop(self):
         while True:
@@ -163,7 +212,8 @@ class Bridge:
     # ---- run ------------------------------------------------------------------------
     def start_background(self):
         threading.Thread(target=self._accept_loop, daemon=True, name="bridge").start()
-        for loop in (self._stats_loop, self._panels_loop, self._weather_loop):
+        self.send("skills", skill_list())
+        for loop in (self._stats_loop, self._panels_loop, self._weather_loop, self._levels_loop):
             threading.Thread(target=loop, daemon=True).start()
         skills.screen_hooks.update(hide=self._hide_for_screenshot, show=lambda: self.send("show"))
 
@@ -173,6 +223,46 @@ class Bridge:
         self.zen = zen.Zen(**options, inbox=self.inbox, ui=self.ui)
         self.zen.run()
         self.send("quit")
+
+
+def skill_list():
+    """Every skill with the first sentence of its description, for the command suggestions."""
+    return [{"name": s.name, "description": s.description.split(". ")[0].rstrip(".")}
+            for s in sorted(skills.SKILLS.values(), key=lambda s: s.name)]
+
+
+def focus_status():
+    entry = skills._focus["entry"]
+    if entry not in skills._timers:
+        return {"active": False}
+    left = (entry["due"] - datetime.datetime.now()).total_seconds()
+    return {"active": True, "task": skills._focus["task"], "total": skills._focus["minutes"] * 60,
+            "left": max(0, round(left))}
+
+
+_procs = {}  # pid -> psutil.Process, kept so CPU use can be measured between calls
+
+
+def top_processes(count=5):
+    """The programs using the most CPU right now (CPU as a share of the whole machine)."""
+    import psutil
+    cores = psutil.cpu_count() or 1
+    seen, rows = {}, []
+    for p in psutil.process_iter(["name"]):
+        if p.pid == 0:
+            continue
+        proc = _procs.get(p.pid, p)
+        seen[p.pid] = proc
+        try:
+            cpu = proc.cpu_percent(None) / cores
+            mem = proc.memory_info().rss / (1024 * 1024)
+        except (psutil.NoSuchProcess, psutil.AccessDenied):
+            continue
+        rows.append({"name": p.info["name"] or "?", "cpu": round(cpu, 1), "mem": round(mem)})
+    _procs.clear()
+    _procs.update(seen)
+    rows.sort(key=lambda r: (r["cpu"], r["mem"]), reverse=True)
+    return rows[:count]
 
 
 def launch_unity():

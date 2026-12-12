@@ -361,3 +361,42 @@ class TestBridge(unittest.TestCase):
         self.assertEqual(b.inbox.get(timeout=3), "study mode")
         c.close()
         b.server.close()
+
+
+class TestFrontendFeatures(TempData):
+    """Data the Unity frontend shows: loudness, processes, focus, skills, push-to-talk, tasks."""
+
+    def test_loudness(self):
+        import array
+        from voice import _loudness
+        self.assertEqual(_loudness(array.array("h")), 0.0)
+        self.assertEqual(_loudness(array.array("h", [0] * 960)), 0.0)
+        loud = _loudness(array.array("h", [12000, -12000] * 480))
+        self.assertEqual(loud, 1.0)
+        self.assertTrue(0 < _loudness(array.array("h", [1500, -1500] * 480)) < 0.5)
+
+    def test_listen_and_complete_task_messages(self):
+        import bridge
+        import zen
+        self.assertEqual(bridge.LISTEN, zen.LISTEN)
+        b = bridge.Bridge(port=0)
+        b.handle(b'{"type": "listen"}')
+        self.assertEqual(b.inbox.get_nowait(), zen.LISTEN)
+        skills.run("add_task", {"task": "first"})
+        skills.run("add_task", {"task": "second"})
+        sent = []
+        b.send = lambda kind, data=None, **extra: sent.append((kind, data))
+        b._complete_task(2)
+        self.assertEqual([t["task"] for t in skills._load_json("todo.json", [])], ["first"])
+        self.assertIn(("tasks", ["first"]), sent)
+        b._complete_task("not a number")  # ignored
+        b.server.close()
+
+    def test_panel_data(self):
+        import bridge
+        names = [s["name"] for s in bridge.skill_list()]
+        self.assertIn("weather", names)
+        self.assertEqual(bridge.focus_status(), {"active": False})
+        rows = bridge.top_processes(3)
+        self.assertLessEqual(len(rows), 3)
+        self.assertTrue(all({"name", "cpu", "mem"} <= set(r) for r in rows))
