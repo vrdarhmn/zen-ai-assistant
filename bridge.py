@@ -100,6 +100,8 @@ class Bridge:
             return
         if msg.get("type") == "command" and str(msg.get("text", "")).strip():
             self.inbox.put(str(msg["text"]).strip())
+        elif msg.get("type") == "quit":  # the window was closed: close Zen too
+            os._exit(0)
         elif msg.get("type") == "stop" and self.zen:
             self.zen.stop_requested.set()
             if self.zen.voice:
