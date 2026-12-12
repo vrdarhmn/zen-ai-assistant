@@ -1,7 +1,8 @@
 # Secrets
 .env
 
-# Personal data Jarvis writes while running
+# Personal data Jarvis writes while running (tasks, notes, memories, contacts, screenshots, photos)
+data/
 todo.txt
 voice_notes.txt
 PyWhatKit_DB.txt

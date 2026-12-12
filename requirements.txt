@@ -1,17 +1,16 @@
-anthropic
-python-dotenv
-requests
-opencv-python
-psutil
-pyautogui
-pyjokes
-pyttsx3
-pywhatkit
-SpeechRecognition
-pyaudio
-wikipedia
-instaloader
-pyperclip
-sympy
-PyDictionary
-googletrans==4.0.0rc1
+# Core
+anthropic          # Claude, Jarvis's brain
+python-dotenv      # reads your .env file
+pyttsx3            # speaks replies
+SpeechRecognition  # understands your voice
+pyaudio            # microphone access
+psutil             # system status, battery, closing apps
+sympy              # maths
+
+# Optional: each one only powers the skills named here
+pyautogui          # typing text, screenshots
+pyperclip          # clipboard (falls back to PowerShell)
+opencv-python      # camera and photos
+pywhatkit          # WhatsApp messages, playing YouTube songs
+pyjokes            # jokes (falls back to built-in ones)
+instaloader        # Instagram profile pictures

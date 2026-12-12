@@ -1,0 +1,1296 @@
+"""Jarvis's skills: everything Jarvis can do, in one registry.
+
+Each skill is a plain function that does one job and returns a sentence for
+Jarvis to say. The same registry serves two callers:
+
+* router.py matches spoken commands to skills directly (free and offline).
+* brain.py hands every skill to Claude as a tool, so Claude can use them too.
+
+Heavy libraries are imported inside the skill that needs them, so a missing
+package only disables that one skill instead of crashing Jarvis.
+"""
+
+import datetime
+import json
+import os
+import queue
+import random
+import re
+import shutil
+import socket
+import subprocess
+import threading
+import time
+import urllib.error
+import urllib.parse
+import urllib.request
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass, field
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+# Personal files Jarvis writes (tasks, notes, memories, screenshots). Git-ignored.
+DATA_DIR = os.getenv("JARVIS_DATA_DIR") or os.path.join(HERE, "data")
+HOME = os.path.expanduser("~")
+
+# pip package names for imports that differ, used in "please install" messages.
+PIP_NAMES = {
+    "cv2": "opencv-python",
+    "PIL": "pillow",
+    "pywhatkit": "pywhatkit",
+    "pyautogui": "pyautogui",
+    "pyjokes": "pyjokes",
+    "pyperclip": "pyperclip",
+    "instaloader": "instaloader",
+    "psutil": "psutil",
+    "sympy": "sympy",
+}
+
+
+# --------------------------------------------------------------------------
+# Registry
+# --------------------------------------------------------------------------
+
+@dataclass
+class Skill:
+    name: str
+    func: callable
+    description: str
+    params: dict = field(default_factory=dict)
+    required: tuple = ()
+    confirm: str = ""  # if set, ask the user this question before running
+
+
+SKILLS = {}
+
+
+def skill(description, params=None, required=(), confirm=""):
+    """Register a function as a skill. `params` maps name -> JSON schema."""
+    def register(func):
+        SKILLS[func.__name__] = Skill(func.__name__, func, description,
+                                      params or {}, tuple(required), confirm)
+        return func
+    return register
+
+
+def tool_definitions():
+    """All skills as Claude tool definitions (stable order)."""
+    return [{
+        "name": s.name,
+        "description": s.description,
+        "input_schema": {
+            "type": "object",
+            "properties": s.params,
+            "required": list(s.required),
+        },
+    } for s in SKILLS.values()]
+
+
+# Hooks the front end (jarvis.py) replaces.
+def confirm(question):
+    """Ask the user a yes/no question. Default: refuse, so nothing risky runs unattended."""
+    return False
+
+
+announcements = queue.Queue()  # messages from timers, spoken by the main loop
+
+
+def notify(message):
+    """Announce something from a background thread (timers, reminders)."""
+    print(f"\n[Jarvis] {message}")
+    try:
+        import winsound
+        winsound.MessageBeep()
+    except Exception:
+        pass
+    announcements.put(message)
+
+
+def run(name, args=None):
+    """Run a skill by name and always return a sentence (never raises)."""
+    s = SKILLS.get(name)
+    if s is None:
+        return f"I don't have a skill called {name}."
+    args = {k: v for k, v in (args or {}).items() if k in s.params and v not in (None, "")}
+    missing = [p for p in s.required if p not in args]
+    if missing:
+        return f"I need the {', '.join(missing)} for that."
+    if s.confirm:
+        question = s.confirm.format(**{p: args.get(p, "") for p in s.params})
+        if not confirm(question):
+            return "Okay, I've cancelled that."
+    return call(s.func, args)
+
+
+def call(func, args=None):
+    """Call a skill function with friendly error messages instead of exceptions."""
+    try:
+        result = func(**(args or {}))
+    except ModuleNotFoundError as e:
+        module = (e.name or "").split(".")[0]
+        package = PIP_NAMES.get(module, module)
+        return f"I need the {package} package for that. Please run pip install {package}."
+    except Exception as e:
+        return f"Sorry, that didn't work: {e}"
+    return str(result) if result is not None else "Done."
+
+
+# --------------------------------------------------------------------------
+# Small helpers
+# --------------------------------------------------------------------------
+
+def _data_path(*parts):
+    path = os.path.join(DATA_DIR, *parts)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    return path
+
+
+def _load_json(name, default):
+    try:
+        with open(_data_path(name), encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return default
+
+
+def _save_json(name, data):
+    with open(_data_path(name), "w", encoding="utf-8") as f:
+        json.dump(data, f, indent=2, ensure_ascii=False)
+
+
+def _http(url, timeout=10):
+    req = urllib.request.Request(url, headers={"User-Agent": "Jarvis-Assistant/2.0"})
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+
+def _http_json(url, timeout=10):
+    return json.loads(_http(url, timeout))
+
+
+def _q(text):
+    return urllib.parse.quote_plus(str(text).strip())
+
+
+def _number(value, default=None):
+    """Turn '5', 5, 'five' or '2.5' into a number."""
+    if isinstance(value, (int, float)):
+        return value
+    words = {"a": 1, "an": 1, "one": 1, "two": 2, "three": 3, "four": 4, "five": 5,
+             "six": 6, "seven": 7, "eight": 8, "nine": 9, "ten": 10, "fifteen": 15,
+             "twenty": 20, "thirty": 30, "forty": 40, "fifty": 50, "half": 0.5}
+    text = str(value).strip().lower()
+    if text in words:
+        return words[text]
+    try:
+        return float(text) if "." in text else int(text)
+    except ValueError:
+        return default
+
+
+def _powershell(command, timeout=15):
+    out = subprocess.run(
+        ["powershell", "-NoProfile", "-NonInteractive", "-Command", command],
+        capture_output=True, text=True, timeout=timeout,
+        creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+    )
+    return out.stdout.strip()
+
+
+def _press(*keys):
+    """Press and release a key combination (Windows virtual-key codes)."""
+    import ctypes
+    user32 = ctypes.windll.user32
+    for k in keys:
+        user32.keybd_event(k, 0, 0, 0)
+        time.sleep(0.03)
+    for k in reversed(keys):
+        user32.keybd_event(k, 0, 2, 0)  # 2 = key up
+
+
+VK = {"alt": 0x12, "tab": 0x09, "win": 0x5B, "d": 0x44, "ctrl": 0x11, "v": 0x56,
+      "mute": 0xAD, "vol_down": 0xAE, "vol_up": 0xAF, "next": 0xB0, "prev": 0xB1,
+      "stop": 0xB2, "play_pause": 0xB3}
+
+
+def _start(target):
+    """Open a program, file, folder, URL or URI the way the Run box would."""
+    subprocess.Popen(f'start "" {target}', shell=True)
+
+
+def _safe_name(name, default="file"):
+    name = re.sub(r"[^\w\- ]", "", str(name)).strip().replace(" ", "_")
+    return name or default
+
+
+# --------------------------------------------------------------------------
+# Time, timers and reminders
+# --------------------------------------------------------------------------
+
+_timers = []  # dicts: {"due": datetime, "message": str, "timer": threading.Timer}
+
+
+@skill("Get the current time, day and date.")
+def get_time_and_date():
+    now = datetime.datetime.now()
+    return now.strftime("It's %I:%M %p on %A, %d %B %Y.").replace(" 0", " ")
+
+
+def _schedule(seconds, message):
+    due = datetime.datetime.now() + datetime.timedelta(seconds=seconds)
+    entry = {"due": due, "message": message}
+
+    def fire():
+        if entry in _timers:
+            _timers.remove(entry)
+        notify(message)
+
+    entry["timer"] = threading.Timer(seconds, fire)
+    entry["timer"].daemon = True
+    entry["timer"].start()
+    _timers.append(entry)
+    return due
+
+
+def _span(seconds):
+    seconds = int(round(seconds))
+    if seconds >= 2 * 86400:
+        return f"{seconds // 86400} days"
+    h, rem = divmod(seconds, 3600)
+    m, s = divmod(rem, 60)
+    parts = [f"{h} hour{'s' * (h != 1)}" if h else "",
+             f"{m} minute{'s' * (m != 1)}" if m else "",
+             f"{s} second{'s' * (s != 1)}" if s and not h else ""]
+    return " and ".join(p for p in parts if p) or "0 seconds"
+
+
+@skill("Start a countdown timer. Jarvis announces when it ends (only while Jarvis is running).",
+       {"minutes": {"type": "number", "description": "Length in minutes, e.g. 0.5 for 30 seconds."},
+        "label": {"type": "string", "description": "Optional name, e.g. 'tea'."}},
+       required=["minutes"])
+def set_timer(minutes, label=""):
+    seconds = float(_number(minutes, 0)) * 60
+    if seconds <= 0:
+        return "Please give me a timer length."
+    name = f"{label} timer" if label else "timer"
+    _schedule(seconds, f"Your {name} is done!")
+    return f"Okay, {name} set for {_span(seconds)}."
+
+
+@skill("Remind the user about something after a number of minutes (only while Jarvis is running).",
+       {"message": {"type": "string", "description": "What to remind them about."},
+        "minutes": {"type": "number", "description": "How many minutes from now."}},
+       required=["message", "minutes"])
+def set_reminder(message, minutes):
+    seconds = float(_number(minutes, 0)) * 60
+    if seconds <= 0:
+        return "Please tell me when to remind you."
+    _schedule(seconds, f"Reminder: {message}")
+    return f"Okay, I'll remind you to {message} in {_span(seconds)}."
+
+
+def _parse_clock(text):
+    """'7', '7 am', '7:30 pm', '19:30', '7.30 p.m.' -> (hour, minute) or None."""
+    t = str(text).lower().replace(".", ":").replace(" ", "")
+    t = t.replace("a:m:", "am").replace("p:m:", "pm").replace("a:m", "am").replace("p:m", "pm")
+    m = re.fullmatch(r"(\d{1,2})(?::(\d{2}))?(am|pm)?", t)
+    if not m:
+        return None
+    hour, minute, ampm = int(m.group(1)), int(m.group(2) or 0), m.group(3)
+    if ampm == "pm" and hour < 12:
+        hour += 12
+    if ampm == "am" and hour == 12:
+        hour = 0
+    if hour > 23 or minute > 59:
+        return None
+    return hour, minute
+
+
+@skill("Set an alarm for a clock time today or tomorrow (only while Jarvis is running).",
+       {"time": {"type": "string", "description": "Clock time, e.g. '7:30 am' or '19:30'."},
+        "label": {"type": "string", "description": "Optional reason for the alarm."}},
+       required=["time"])
+def set_alarm(time, label=""):
+    parsed = _parse_clock(time)
+    if not parsed:
+        return f"I couldn't understand the time {time}. Try something like 7 30 pm."
+    now = datetime.datetime.now()
+    due = now.replace(hour=parsed[0], minute=parsed[1], second=0, microsecond=0)
+    if due <= now:
+        due += datetime.timedelta(days=1)
+    _schedule((due - now).total_seconds(), f"Alarm! {label}".strip())
+    day = "today" if due.date() == now.date() else "tomorrow"
+    return f"Alarm set for {due.strftime('%I:%M %p').lstrip('0')} {day}."
+
+
+@skill("List the timers, reminders and alarms that are still waiting.")
+def list_reminders():
+    if not _timers:
+        return "You have no timers or reminders running."
+    now = datetime.datetime.now()
+    items = [f"{e['message']} in {_span((e['due'] - now).total_seconds())}"
+             for e in sorted(_timers, key=lambda e: e["due"])]
+    return "Coming up: " + "; ".join(items) + "."
+
+
+@skill("Cancel all timers, reminders and alarms.")
+def cancel_reminders():
+    count = len(_timers)
+    for e in list(_timers):
+        e["timer"].cancel()
+    _timers.clear()
+    return f"Cancelled {count} timer{'s' * (count != 1)}." if count else "There was nothing to cancel."
+
+
+# --------------------------------------------------------------------------
+# Apps, websites, files and folders
+# --------------------------------------------------------------------------
+
+# Spoken name -> what to start. `start` finds registered apps (chrome, winword...).
+APPS = {
+    "notepad": "notepad.exe", "calculator": "calc.exe", "paint": "mspaint.exe",
+    "command prompt": "cmd.exe", "cmd": "cmd.exe", "terminal": "wt.exe",
+    "powershell": "powershell.exe", "file explorer": "explorer.exe", "explorer": "explorer.exe",
+    "task manager": "taskmgr.exe", "control panel": "control.exe", "settings": "ms-settings:",
+    "chrome": "chrome", "google chrome": "chrome", "edge": "msedge", "firefox": "firefox",
+    "word": "winword", "excel": "excel", "powerpoint": "powerpnt", "outlook": "outlook",
+    "vs code": "code", "vscode": "code", "visual studio code": "code",
+    "spotify": "spotify:", "whatsapp": "whatsapp:", "teams": "msteams:",
+    "snipping tool": "snippingtool.exe", "camera app": "microsoft.windows.camera:",
+    "store": "ms-windows-store:", "clock": "ms-clock:", "calendar": "outlookcal:",
+}
+
+# Spoken name -> process names to close.
+PROCESSES = {
+    "notepad": ["notepad"], "calculator": ["calculatorapp", "calc"], "paint": ["mspaint"],
+    "command prompt": ["cmd"], "cmd": ["cmd"], "powershell": ["powershell"],
+    "chrome": ["chrome"], "google chrome": ["chrome"], "edge": ["msedge"], "firefox": ["firefox"],
+    "word": ["winword"], "excel": ["excel"], "powerpoint": ["powerpnt"], "outlook": ["outlook"],
+    "vs code": ["code"], "vscode": ["code"], "visual studio code": ["code"],
+    "spotify": ["spotify"], "whatsapp": ["whatsapp", "whatsapp.root"], "teams": ["ms-teams"],
+    "task manager": ["taskmgr"], "snipping tool": ["snippingtool"],
+}
+
+WEBSITES = {
+    "youtube": "https://www.youtube.com", "google": "https://www.google.com",
+    "gmail": "https://mail.google.com", "google drive": "https://drive.google.com",
+    "drive": "https://drive.google.com", "google maps": "https://maps.google.com",
+    "maps": "https://maps.google.com", "google classroom": "https://classroom.google.com",
+    "classroom": "https://classroom.google.com", "facebook": "https://www.facebook.com",
+    "instagram": "https://www.instagram.com", "twitter": "https://x.com", "x": "https://x.com",
+    "linkedin": "https://www.linkedin.com", "github": "https://github.com",
+    "my github": "https://github.com/vrdarhmn",
+    "my portfolio": "https://vrdarhmn.github.io/warda-rehman-portfolio",
+    "portfolio": "https://vrdarhmn.github.io/warda-rehman-portfolio",
+    "stack overflow": "https://stackoverflow.com", "stackoverflow": "https://stackoverflow.com",
+    "whatsapp web": "https://web.whatsapp.com", "claude": "https://claude.ai",
+    "chatgpt": "https://chatgpt.com", "reddit": "https://www.reddit.com",
+    "netflix": "https://www.netflix.com", "amazon": "https://www.amazon.com",
+    "daraz": "https://www.daraz.pk", "wikipedia": "https://www.wikipedia.org",
+    "leetcode": "https://leetcode.com", "kaggle": "https://www.kaggle.com",
+}
+
+FOLDERS = {
+    "downloads": os.path.join(HOME, "Downloads"), "documents": os.path.join(HOME, "Documents"),
+    "desktop": os.path.join(HOME, "Desktop"), "pictures": os.path.join(HOME, "Pictures"),
+    "music": os.path.join(HOME, "Music"), "videos": os.path.join(HOME, "Videos"),
+    "onedrive": os.path.join(HOME, "OneDrive"), "home": HOME,
+    "jarvis": HERE, "jarvis data": DATA_DIR,
+}
+
+
+def _clean_name(name):
+    name = str(name).lower().strip().rstrip(".")
+    name = re.sub(r"^(the|my)\s+(?=\S)", "", name) if name not in WEBSITES else name
+    return re.sub(r"\s+(app|application|website|site|folder|program)$", "", name).strip()
+
+
+def _find_start_menu_app(name):
+    """Find an installed app's Start Menu shortcut whose name contains `name`."""
+    roots = [os.path.join(os.getenv("PROGRAMDATA", r"C:\ProgramData"), r"Microsoft\Windows\Start Menu\Programs"),
+             os.path.join(os.getenv("APPDATA", ""), r"Microsoft\Windows\Start Menu\Programs")]
+    best = None
+    for root in roots:
+        for dirpath, _, files in os.walk(root):
+            for f in files:
+                if f.lower().endswith(".lnk") and name in f.lower()[:-4]:
+                    path = os.path.join(dirpath, f)
+                    # prefer the shortest (closest) match, skip uninstallers
+                    if "uninstall" not in f.lower() and (best is None or len(f) < len(os.path.basename(best))):
+                        best = path
+    return best
+
+
+@skill("Open an application on the computer, e.g. notepad, calculator, chrome, word, vs code, "
+       "spotify, settings, or any installed app by name.",
+       {"name": {"type": "string", "description": "App name."}}, required=["name"])
+def open_app(name):
+    key = _clean_name(name)
+    if key in APPS:
+        _start(APPS[key])
+        return f"Opening {key}."
+    if shutil.which(key):
+        _start(key)
+        return f"Opening {key}."
+    shortcut = _find_start_menu_app(key)
+    if shortcut:
+        os.startfile(shortcut)
+        return f"Opening {os.path.basename(shortcut)[:-4]}."
+    return f"I couldn't find an app called {name} on this computer."
+
+
+@skill("Close an application that is running, e.g. notepad, chrome, calculator, word.",
+       {"name": {"type": "string", "description": "App name."}}, required=["name"])
+def close_app(name):
+    import psutil
+    key = _clean_name(name)
+    targets = PROCESSES.get(key, [key.replace(" ", "")])
+    protected = {os.getpid()}
+    try:
+        protected.update(p.pid for p in psutil.Process().parents())  # never close Jarvis's own window
+    except Exception:
+        pass
+    closed = 0
+    for proc in psutil.process_iter(["pid", "name"]):
+        pname = (proc.info["name"] or "").lower().removesuffix(".exe")
+        if proc.info["pid"] not in protected and pname in targets:
+            try:
+                proc.terminate()
+                closed += 1
+            except Exception:
+                pass
+    return f"Closed {key}." if closed else f"{key} doesn't seem to be open."
+
+
+@skill("Open a website in the browser by name (youtube, gmail, github, linkedin, my portfolio...) or by address.",
+       {"site": {"type": "string", "description": "Website name or address, e.g. 'github' or 'python.org'."}},
+       required=["site"])
+def open_website(site):
+    key = str(site).lower().strip()
+    url = WEBSITES.get(key) or WEBSITES.get(_clean_name(key))
+    if not url and re.fullmatch(r"[\w\-]+(\.[\w\-]+)+(/\S*)?", key.replace(" dot ", ".")):
+        url = "https://" + key.replace(" dot ", ".")
+    if not url:
+        return f"I don't know the website {site}. Try saying search for {site}."
+    import webbrowser
+    webbrowser.open(url)
+    return f"Opening {site}."
+
+
+@skill("Open a common folder: downloads, documents, desktop, pictures, music, videos, onedrive, home, jarvis.",
+       {"folder": {"type": "string", "description": "Folder name."}}, required=["folder"])
+def open_folder(folder):
+    key = _clean_name(folder)
+    path = FOLDERS.get(key)
+    if not path or not os.path.isdir(path):
+        return f"I don't know a folder called {folder}."
+    os.startfile(path)
+    return f"Opening your {key} folder."
+
+
+def open_anything(name):
+    """Voice shortcut: 'open X' tries folders, websites, then apps."""
+    key = _clean_name(name)
+    if key in FOLDERS:
+        return open_folder(key)
+    if key in WEBSITES or str(name).lower().strip() in WEBSITES or "." in key:
+        return open_website(name)
+    return open_app(name)
+
+
+SEARCH_ROOTS = ["Desktop", "Documents", "Downloads", "Pictures", "Music", "Videos", "OneDrive"]
+
+
+@skill("Search the user's Desktop, Documents, Downloads, Pictures, Music, Videos and OneDrive for files "
+       "whose name contains some text. Returns up to 5 full paths.",
+       {"name": {"type": "string", "description": "Part of the file name to look for."}}, required=["name"])
+def find_file(name):
+    needle = str(name).lower().strip()
+    found, deadline = [], time.time() + 8
+    for root in SEARCH_ROOTS:
+        base = os.path.join(HOME, root)
+        for dirpath, dirnames, files in os.walk(base):
+            dirnames[:] = [d for d in dirnames if not d.startswith(".") and d not in ("node_modules", "__pycache__", ".venv")]
+            for f in files:
+                if needle in f.lower():
+                    found.append(os.path.join(dirpath, f))
+                    if len(found) >= 5:
+                        break
+            if len(found) >= 5 or time.time() > deadline:
+                break
+        if len(found) >= 5 or time.time() > deadline:
+            break
+    if not found:
+        return f"I couldn't find any file named like {name}."
+    return f"I found {len(found)}: " + "; ".join(found)
+
+
+BLOCKED_TO_OPEN = (".exe", ".bat", ".cmd", ".ps1", ".vbs", ".js", ".msi", ".scr", ".com", ".reg")
+
+
+@skill("Open a file or folder by its full path (use find_file first to get the path). Programs and scripts are not opened.",
+       {"path": {"type": "string", "description": "Full path to the file or folder."}}, required=["path"])
+def open_path(path):
+    path = os.path.expandvars(os.path.expanduser(str(path).strip().strip('"')))
+    if not os.path.exists(path):
+        return "That file doesn't exist."
+    if path.lower().endswith(BLOCKED_TO_OPEN):
+        return "For safety I don't open programs or scripts. You can open it yourself."
+    os.startfile(path)
+    return f"Opening {os.path.basename(path) or path}."
+
+
+# --------------------------------------------------------------------------
+# Web search, YouTube, Wikipedia
+# --------------------------------------------------------------------------
+
+@skill("Search Google in the browser.",
+       {"query": {"type": "string", "description": "What to search for."}}, required=["query"])
+def google_search(query):
+    import webbrowser
+    webbrowser.open(f"https://www.google.com/search?q={_q(query)}")
+    return f"Here are Google's results for {query}."
+
+
+@skill("Show YouTube search results in the browser.",
+       {"query": {"type": "string", "description": "What to search for."}}, required=["query"])
+def youtube_search(query):
+    import webbrowser
+    webbrowser.open(f"https://www.youtube.com/results?search_query={_q(query)}")
+    return f"Here are YouTube's results for {query}."
+
+
+@skill("Play a song or video on YouTube (plays the top result).",
+       {"query": {"type": "string", "description": "Song or video to play."}}, required=["query"])
+def play_on_youtube(query):
+    try:
+        import pywhatkit
+        pywhatkit.playonyt(query)
+        return f"Playing {query} on YouTube."
+    except ModuleNotFoundError:
+        youtube_search(query)
+        return f"Here are YouTube results for {query}. Install pywhatkit to play the top one automatically."
+
+
+@skill("Get a short summary of a topic from Wikipedia.",
+       {"topic": {"type": "string", "description": "Topic or person."},
+        "sentences": {"type": "integer", "description": "How many sentences (default 2)."}},
+       required=["topic"])
+def wikipedia_summary(topic, sentences=2):
+    results = _http_json("https://en.wikipedia.org/w/api.php?action=opensearch&limit=1&format=json&search=" + _q(topic))
+    if not results[1]:
+        return f"I couldn't find a Wikipedia page about {topic}."
+    title = results[1][0]
+    page = _http_json("https://en.wikipedia.org/api/rest_v1/page/summary/" + urllib.parse.quote(title.replace(" ", "_")))
+    extract = page.get("extract", "")
+    if not extract:
+        return f"The Wikipedia page for {title} has no summary."
+    parts = re.split(r"(?<=[.!?])\s+", extract)
+    return "According to Wikipedia, " + " ".join(parts[:max(1, int(_number(sentences, 2)))])
+
+
+# --------------------------------------------------------------------------
+# Weather, news, location, internet
+# --------------------------------------------------------------------------
+
+def _location():
+    data = _http_json("https://get.geojs.io/v1/ip/geo.json")
+    return data.get("city") or "", data.get("country") or "", data.get("ip") or ""
+
+
+@skill("Get the current weather for a city. Leave city empty for the user's current location.",
+       {"city": {"type": "string", "description": "City name, e.g. 'Karachi'."}})
+def weather(city=""):
+    city = str(city).strip()
+    if not city:
+        city = _location()[0]
+        if not city:
+            return "Which city should I check the weather for?"
+    key = os.getenv("ALTERNATIVE_WEATHER_API_KEY")
+    if key:
+        d = _http_json(f"https://api.weatherapi.com/v1/current.json?key={key}&q={_q(city)}&aqi=no")
+        c = d["current"]
+        return (f"In {d['location']['name']} it's {c['condition']['text'].lower()}, {round(c['temp_c'])} degrees, "
+                f"feels like {round(c['feelslike_c'])}, humidity {c['humidity']} percent, wind {round(c['wind_kph'])} km/h.")
+    key = os.getenv("WEATHER_API_KEY")
+    if key:
+        d = _http_json(f"https://api.openweathermap.org/data/2.5/weather?q={_q(city)}&appid={key}&units=metric")
+        if str(d.get("cod")) != "200":
+            return f"I couldn't find the weather for {city}."
+        return (f"In {d['name']} it's {d['weather'][0]['description']}, {round(d['main']['temp'])} degrees, "
+                f"feels like {round(d['main']['feels_like'])}, humidity {d['main']['humidity']} percent, "
+                f"wind {round(d['wind']['speed'] * 3.6)} km/h.")
+    # No key needed: wttr.in
+    d = _http_json(f"https://wttr.in/{urllib.parse.quote(city)}?format=j1")
+    c = d["current_condition"][0]
+    return (f"In {city.title()} it's {c['weatherDesc'][0]['value'].strip().lower()}, {c['temp_C']} degrees, "
+            f"feels like {c['FeelsLikeC']}, humidity {c['humidity']} percent, wind {c['windspeedKmph']} km/h.")
+
+
+@skill("Get a short weather forecast for the next three days for a city.",
+       {"city": {"type": "string", "description": "City name. Empty for current location."}})
+def weather_forecast(city=""):
+    city = str(city).strip() or _location()[0]
+    if not city:
+        return "Which city should I check?"
+    d = _http_json(f"https://wttr.in/{urllib.parse.quote(city)}?format=j1")
+    days = []
+    for day in d["weather"][:3]:
+        name = datetime.date.fromisoformat(day["date"]).strftime("%A")
+        desc = day["hourly"][4]["weatherDesc"][0]["value"].lower()
+        rain = max(int(h.get("chanceofrain", 0)) for h in day["hourly"])
+        days.append(f"{name}: {desc}, {day['mintempC']} to {day['maxtempC']} degrees, {rain} percent chance of rain")
+    return f"Forecast for {city.title()}. " + ". ".join(days) + "."
+
+
+@skill("Read the latest news headlines, optionally about a topic.",
+       {"topic": {"type": "string", "description": "Optional topic, e.g. 'technology' or 'Pakistan cricket'."},
+        "count": {"type": "integer", "description": "How many headlines (default 5)."}})
+def news(topic="", count=5):
+    count = max(1, min(10, int(_number(count, 5))))
+    key = os.getenv("NEWS_API_KEY")
+    titles = []
+    if key and not topic:
+        d = _http_json(f"https://newsapi.org/v2/top-headlines?country=us&pageSize={count}&apiKey={key}")
+        titles = [a.get("title", "") for a in d.get("articles", [])]
+    if not titles:  # Google News RSS needs no key
+        region = os.getenv("JARVIS_NEWS_REGION", "US").upper()
+        params = f"hl=en-{region}&gl={region}&ceid={region}:en"
+        url = (f"https://news.google.com/rss/search?q={_q(topic)}&{params}" if topic
+               else f"https://news.google.com/rss?{params}")
+        root = ET.fromstring(_http(url))
+        titles = [item.findtext("title", "") for item in root.iter("item")]
+    titles = [re.sub(r"\s+-\s+[^-]+$", "", t).strip() for t in titles if t][:count]
+    if not titles:
+        return "I couldn't find any news right now."
+    intro = f"Top news about {topic}" if topic else "Here are the top headlines"
+    return intro + ". " + " ".join(f"{i}. {t}." for i, t in enumerate(titles, 1))
+
+
+@skill("Find the user's approximate location (city and country) from their internet connection.")
+def my_location():
+    city, country, _ = _location()
+    if not city and not country:
+        return "I couldn't work out where we are."
+    return f"I think we're in {city}, {country}." if city else f"I think we're in {country}."
+
+
+def _internet_ok():
+    try:
+        socket.create_connection(("1.1.1.1", 53), timeout=3).close()
+        return True
+    except OSError:
+        return False
+
+
+@skill("Check the internet connection, Wi-Fi network name and public IP address.")
+def network_info():
+    if not _internet_ok():
+        return "You're not connected to the internet."
+    parts = ["You're online."]
+    try:
+        out = subprocess.run(["netsh", "wlan", "show", "interfaces"], capture_output=True, text=True,
+                             timeout=5, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0)).stdout
+        m = re.search(r"^\s*SSID\s*:\s*(.+)$", out, re.M)
+        if m:
+            parts.append(f"Wi-Fi network: {m.group(1).strip()}.")
+    except Exception:
+        pass
+    try:
+        parts.append(f"Your public IP address is {_location()[2]}.")
+    except Exception:
+        pass
+    return " ".join(parts)
+
+
+# --------------------------------------------------------------------------
+# Knowledge and tools: dictionary, translate, maths, currency
+# --------------------------------------------------------------------------
+
+@skill("Look up the meaning of an English word in the dictionary.",
+       {"word": {"type": "string", "description": "The word."}}, required=["word"])
+def define_word(word):
+    word = str(word).strip().lower()
+    try:
+        data = _http_json("https://api.dictionaryapi.dev/api/v2/entries/en/" + urllib.parse.quote(word))
+    except urllib.error.HTTPError:
+        return f"I couldn't find the word {word} in the dictionary."
+    meanings = []
+    for m in data[0].get("meanings", [])[:2]:
+        meanings.append(f"as a {m['partOfSpeech']}, {m['definitions'][0]['definition']}")
+    return f"{word.capitalize()}: " + "; ".join(meanings)
+
+
+LANGUAGES = {
+    "english": "en", "urdu": "ur", "hindi": "hi", "arabic": "ar", "spanish": "es", "french": "fr",
+    "german": "de", "chinese": "zh-CN", "japanese": "ja", "korean": "ko", "turkish": "tr",
+    "italian": "it", "portuguese": "pt", "russian": "ru", "punjabi": "pa", "bengali": "bn",
+    "persian": "fa", "farsi": "fa", "indonesian": "id", "malay": "ms", "dutch": "nl", "pashto": "ps",
+    "sindhi": "sd", "greek": "el", "swedish": "sv", "polish": "pl", "thai": "th", "vietnamese": "vi",
+}
+
+
+def _lang_code(language):
+    lang = str(language).lower().strip()
+    return LANGUAGES.get(lang) or (lang if re.fullmatch(r"[a-z]{2}(-[a-z]{2})?", lang) else None)
+
+
+@skill("Translate text into another language.",
+       {"text": {"type": "string", "description": "Text to translate."},
+        "language": {"type": "string", "description": "Target language, e.g. 'urdu' or 'french'."},
+        "from_language": {"type": "string", "description": "Source language (default english)."}},
+       required=["text", "language"])
+def translate(text, language, from_language="english"):
+    target, source = _lang_code(language), _lang_code(from_language) or "en"
+    if not target:
+        return f"I don't know the language {language}."
+    d = _http_json(f"https://api.mymemory.translated.net/get?q={_q(text)}&langpair={source}|{target}")
+    result = d.get("responseData", {}).get("translatedText")
+    if not result or d.get("responseStatus") not in (200, "200"):
+        return "The translation service didn't answer. Please try again."
+    return f"In {str(language).title()}: {result}"
+
+
+_MATH_WORDS = [
+    (r"\bmultiplied by\b|\btimes\b|\binto\b|×", "*"), (r"\bdivided by\b|\bover\b|÷", "/"),
+    (r"\bplus\b", "+"), (r"\bminus\b", "-"), (r"\bto the power of\b|\bpower\b", "**"),
+    (r"\bsquared\b", "**2"), (r"\bcubed\b", "**3"),
+    (r"\bsquare root of\s*([\d.]+|\([^)]*\))", r"sqrt(\1)"), (r"\bsquare root of\b", "sqrt"),
+    (r"\bequals\b|\bis equal to\b", "="), (r"\^", "**"), (r"\bpercent of\b", "/100*"),
+    (r"(?<=\d)\s*x\s*(?=\d)", "*"),
+]
+_MATH_NAMES = {"sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "log", "ln", "exp", "pi", "e",
+               "abs", "factorial", "floor", "ceiling", "x", "y", "z", "a", "b", "n"}
+
+
+@skill("Calculate a maths expression or solve an equation exactly, e.g. '2**10', 'sqrt(144) + 3', "
+       "'x**2 - 4 = 0', or '15 percent of 2400'.",
+       {"expression": {"type": "string", "description": "The expression or equation."}}, required=["expression"])
+def calculate(expression):
+    import sympy as sp
+    expr = str(expression).lower().strip().rstrip("?")
+    expr = re.sub(r"^(what is|what's|calculate|solve|compute)\s+", "", expr)
+    for pattern, repl in _MATH_WORDS:
+        expr = re.sub(pattern, repl, expr)
+    # sympify evaluates text, so let only maths through.
+    unknown = [w for w in re.findall(r"[a-z_]+", expr) if w not in _MATH_NAMES]
+    if unknown or "__" in expr or not re.fullmatch(r"[\w\s+\-*/().,=%!]*", expr):
+        return "I can only calculate with numbers and simple maths functions."
+    if "=" in expr:
+        left, right = expr.split("=", 1)
+        equation = sp.sympify(left) - sp.sympify(right)
+        symbols = sorted(equation.free_symbols, key=str)
+        if not symbols:
+            return "That's true." if sp.simplify(equation) == 0 else "That's false."
+        solutions = sp.solve(equation, symbols[0])
+        if not solutions:
+            return "That equation has no solution."
+        return f"{symbols[0]} = " + " or ".join(str(s) for s in solutions)
+    result = sp.sympify(expr)
+    value = sp.nsimplify(result) if result.is_number else sp.simplify(result)
+    if value.is_number and not value.is_Integer:
+        decimal = float(value)
+        text = f"{decimal:,.6g}" if abs(decimal) < 1e15 else f"{decimal:.6e}"
+        return f"The answer is {text}."
+    return f"The answer is {value}."
+
+
+CURRENCIES = {
+    "dollar": "USD", "dollars": "USD", "usd": "USD", "rupee": "PKR", "rupees": "PKR", "pkr": "PKR",
+    "indian rupee": "INR", "indian rupees": "INR", "euro": "EUR", "euros": "EUR", "pound": "GBP",
+    "pounds": "GBP", "dirham": "AED", "dirhams": "AED", "riyal": "SAR", "riyals": "SAR",
+    "yen": "JPY", "yuan": "CNY", "lira": "TRY", "ringgit": "MYR", "taka": "BDT",
+    "canadian dollars": "CAD", "australian dollars": "AUD",
+}
+
+
+def _currency(name):
+    n = str(name).lower().strip()
+    return CURRENCIES.get(n) or (n.upper() if re.fullmatch(r"[a-z]{3}", n) else None)
+
+
+@skill("Convert money between currencies using today's exchange rate.",
+       {"amount": {"type": "number", "description": "Amount of money."},
+        "from_currency": {"type": "string", "description": "Currency code or name, e.g. 'USD' or 'dollars'."},
+        "to_currency": {"type": "string", "description": "Currency code or name, e.g. 'PKR' or 'rupees'."}},
+       required=["amount", "from_currency", "to_currency"])
+def convert_currency(amount, from_currency, to_currency):
+    src, dst = _currency(from_currency), _currency(to_currency)
+    amount = float(_number(amount, 0))
+    if not src or not dst:
+        return "I didn't recognise one of those currencies."
+    d = _http_json(f"https://open.er-api.com/v6/latest/{src}")
+    rate = d.get("rates", {}).get(dst)
+    if not rate:
+        return f"I couldn't get the rate from {src} to {dst}."
+    return f"{amount:,.2f} {src} is about {amount * rate:,.2f} {dst}."
+
+
+# --------------------------------------------------------------------------
+# Fun
+# --------------------------------------------------------------------------
+
+JOKES = [
+    "Why do programmers prefer dark mode? Because light attracts bugs.",
+    "There are 10 kinds of people: those who understand binary and those who don't.",
+    "A SQL query walks into a bar, walks up to two tables and asks: can I join you?",
+    "Why did the developer go broke? Because they used up all their cache.",
+    "I would tell you a UDP joke, but you might not get it.",
+    "Debugging is like being the detective in a crime movie where you are also the murderer.",
+]
+
+
+@skill("Tell a programming joke.")
+def tell_joke():
+    try:
+        import pyjokes
+        return pyjokes.get_joke()
+    except ModuleNotFoundError:
+        return random.choice(JOKES)
+
+
+@skill("Flip a coin.")
+def flip_coin():
+    return f"It's {random.choice(['heads', 'tails'])}."
+
+
+@skill("Roll a dice.", {"sides": {"type": "integer", "description": "Number of sides (default 6)."}})
+def roll_dice(sides=6):
+    sides = max(2, int(_number(sides, 6)))
+    return f"You rolled a {random.randint(1, sides)}."
+
+
+# --------------------------------------------------------------------------
+# System: status, volume, media, brightness, windows, power
+# --------------------------------------------------------------------------
+
+@skill("Report CPU, memory, disk and battery usage and how long the computer has been on.")
+def system_status():
+    import psutil
+    cpu = psutil.cpu_percent(interval=0.5)
+    mem = psutil.virtual_memory()
+    disk = psutil.disk_usage(os.getenv("SystemDrive", "C:") + "\\")
+    up = _span(time.time() - psutil.boot_time()).split(" and ")[0]
+    text = (f"CPU is at {cpu:.0f} percent, memory at {mem.percent:.0f} percent "
+            f"({mem.used / 2**30:.1f} of {mem.total / 2**30:.0f} GB), "
+            f"and the main drive has {disk.free / 2**30:.0f} GB free.")
+    battery = psutil.sensors_battery()
+    if battery:
+        text += f" Battery is at {battery.percent:.0f} percent{', charging' if battery.power_plugged else ''}."
+    return text + f" The computer has been on for {up}."
+
+
+@skill("Check the laptop battery level and whether it's charging.")
+def battery_status():
+    import psutil
+    b = psutil.sensors_battery()
+    if b is None:
+        return "I can't find a battery on this computer."
+    text = f"Battery is at {b.percent:.0f} percent"
+    if b.power_plugged:
+        return text + " and charging."
+    if b.secsleft and 0 < b.secsleft < 48 * 3600:  # Windows reports huge numbers when unknown
+        text += f", about {_span(b.secsleft).split(' and ')[0]} left"
+    return text + (". It's low, please plug in the charger." if b.percent < 20 else ".")
+
+
+@skill("List the programs using the most memory.",
+       {"count": {"type": "integer", "description": "How many (default 5)."}})
+def top_processes(count=5):
+    import psutil
+    usage = {}
+    for p in psutil.process_iter(["name", "memory_info"]):
+        try:
+            name = (p.info["name"] or "?").removesuffix(".exe")
+            usage[name] = usage.get(name, 0) + p.info["memory_info"].rss
+        except Exception:
+            pass
+    top = sorted(usage.items(), key=lambda kv: kv[1], reverse=True)[:int(_number(count, 5))]
+    return "Using the most memory: " + ", ".join(f"{n} {b / 2**20:,.0f} MB" for n, b in top) + "."
+
+
+@skill("Change the speaker volume: up, down or mute (mute toggles).",
+       {"action": {"type": "string", "enum": ["up", "down", "mute"]},
+        "steps": {"type": "integer", "description": "How many steps, each about 2 percent (default 5)."}},
+       required=["action"])
+def set_volume(action, steps=5):
+    action = str(action).lower()
+    if action == "mute":
+        _press(VK["mute"])
+        return "Toggled mute."
+    key = VK["vol_up"] if action == "up" else VK["vol_down"]
+    for _ in range(max(1, int(_number(steps, 5)))):
+        _press(key)
+    return f"Volume {'up' if action == 'up' else 'down'}."
+
+
+@skill("Control music or video playback: play_pause, next, previous or stop.",
+       {"action": {"type": "string", "enum": ["play_pause", "next", "previous", "stop"]}}, required=["action"])
+def media_control(action):
+    keys = {"play_pause": "play_pause", "next": "next", "previous": "prev", "stop": "stop"}
+    _press(VK[keys.get(str(action), "play_pause")])
+    return {"play_pause": "Done.", "next": "Next track.", "previous": "Previous track.", "stop": "Stopped."}.get(action, "Done.")
+
+
+@skill("Play music from the user's Music folder, optionally a song whose name contains some text.",
+       {"song": {"type": "string", "description": "Optional part of the song name."}})
+def play_local_music(song=""):
+    songs = []
+    for root in [os.path.join(HOME, "Music"), os.path.join(HOME, "OneDrive", "Music")]:
+        for dirpath, _, files in os.walk(root):
+            songs += [os.path.join(dirpath, f) for f in files
+                      if f.lower().endswith((".mp3", ".wav", ".m4a", ".flac", ".wma", ".aac"))]
+    if not songs:
+        return "I couldn't find any music in your Music folder."
+    if song:
+        songs = [s for s in songs if str(song).lower() in os.path.basename(s).lower()]
+        if not songs:
+            return f"I couldn't find a song called {song}."
+    pick = random.choice(songs)
+    os.startfile(pick)
+    return f"Playing {os.path.splitext(os.path.basename(pick))[0]}."
+
+
+@skill("Set the screen brightness of a laptop to a level from 0 to 100, or 'up'/'down' by 20.",
+       {"level": {"type": "string", "description": "A number 0-100, or 'up' or 'down'."}}, required=["level"])
+def set_brightness(level):
+    current = _powershell("(Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightness).CurrentBrightness")
+    if not current.strip().isdigit():
+        return "I can't control the brightness on this screen."
+    level = str(level).lower().strip().rstrip("%")
+    if level in ("up", "increase", "higher"):
+        new = min(100, int(current) + 20)
+    elif level in ("down", "decrease", "lower"):
+        new = max(0, int(current) - 20)
+    else:
+        new = _number(level)
+        if new is None:
+            return "Please give me a brightness level between 0 and 100."
+        new = max(0, min(100, int(new)))
+    _powershell("Get-CimInstance -Namespace root/WMI -ClassName WmiMonitorBrightnessMethods | "
+                f"Invoke-CimMethod -MethodName WmiSetBrightness -Arguments @{{Timeout=1; Brightness={new}}}")
+    return f"Brightness set to {new} percent."
+
+
+@skill("Window actions: switch to the previous window, or show the desktop (minimise everything).",
+       {"action": {"type": "string", "enum": ["switch", "show_desktop"]}}, required=["action"])
+def window_action(action):
+    if action == "show_desktop":
+        _press(VK["win"], VK["d"])
+        return "Showing the desktop."
+    _press(VK["alt"], VK["tab"])
+    return "Switched window."
+
+
+@skill("Lock the computer screen.")
+def lock_computer():
+    subprocess.Popen(["rundll32.exe", "user32.dll,LockWorkStation"])
+    return "Locking the computer."
+
+
+@skill("Shut down, restart, sleep or sign out of the computer. Always asks the user to confirm first.",
+       {"action": {"type": "string", "enum": ["shutdown", "restart", "sleep", "sign_out"]}},
+       required=["action"], confirm="Are you sure you want me to {action} the computer?")
+def power_action(action):
+    if action == "shutdown":
+        os.system("shutdown /s /t 15")
+        return "Shutting down in 15 seconds. Say cancel shutdown to stop it."
+    if action == "restart":
+        os.system("shutdown /r /t 15")
+        return "Restarting in 15 seconds. Say cancel shutdown to stop it."
+    if action == "sign_out":
+        os.system("shutdown /l")
+        return "Signing out."
+    if action == "sleep":
+        os.system("rundll32.exe powrprof.dll,SetSuspendState 0,1,0")
+        return "Going to sleep."
+    return f"I can't {action} the computer."
+
+
+@skill("Cancel a shutdown or restart that is counting down.")
+def cancel_shutdown():
+    os.system("shutdown /a")
+    return "Okay, I've cancelled the shutdown."
+
+
+@skill("Empty the Recycle Bin. Always asks the user to confirm first.",
+       confirm="Are you sure you want me to empty the recycle bin? This can't be undone.")
+def empty_recycle_bin():
+    _powershell("Clear-RecycleBin -Force -ErrorAction SilentlyContinue")
+    return "The recycle bin is empty."
+
+
+# --------------------------------------------------------------------------
+# Screen, keyboard, clipboard, camera
+# --------------------------------------------------------------------------
+
+@skill("Take a screenshot and save it in Jarvis's screenshots folder.",
+       {"name": {"type": "string", "description": "Optional file name."}})
+def take_screenshot(name=""):
+    from PIL import ImageGrab  # installed with pyautogui
+    stamp = datetime.datetime.now().strftime("%Y%m%d_%H%M%S")
+    path = _data_path("screenshots", f"{_safe_name(name, 'screenshot')}_{stamp}.png")
+    ImageGrab.grab(all_screens=True).save(path)
+    return f"Screenshot saved as {os.path.basename(path)} in the screenshots folder."
+
+
+@skill("Type text into whatever window is active, as if typed on the keyboard.",
+       {"text": {"type": "string", "description": "Text to type."}}, required=["text"])
+def type_text(text):
+    text = str(text)
+    if text.isascii():
+        import pyautogui
+        pyautogui.write(text, interval=0.01)
+    else:  # Urdu, emoji etc.: paste through the clipboard
+        _set_clipboard(text)
+        _press(VK["ctrl"], VK["v"])
+    return "Typed it."
+
+
+def _get_clipboard():
+    try:
+        import pyperclip
+        return pyperclip.paste()
+    except ModuleNotFoundError:
+        return _powershell("Get-Clipboard -Raw")
+
+
+def _set_clipboard(text):
+    try:
+        import pyperclip
+        pyperclip.copy(text)
+    except ModuleNotFoundError:
+        subprocess.run(["powershell", "-NoProfile", "-Command", "[Console]::In.ReadToEnd() | Set-Clipboard"],
+                       input=text, text=True, creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+
+
+@skill("Read what is currently copied to the clipboard.")
+def read_clipboard():
+    text = (_get_clipboard() or "").strip()
+    if not text:
+        return "Your clipboard is empty."
+    return "Your clipboard says: " + (text[:500] + "..." if len(text) > 500 else text)
+
+
+@skill("Copy text to the clipboard.", {"text": {"type": "string", "description": "Text to copy."}}, required=["text"])
+def copy_to_clipboard(text):
+    _set_clipboard(str(text))
+    return "Copied to your clipboard."
+
+
+_camera = {"thread": None, "stop": threading.Event(), "frame": None}
+
+
+def _camera_loop():
+    import cv2
+    cap = cv2.VideoCapture(0)
+    try:
+        while cap.isOpened() and not _camera["stop"].is_set():
+            ok, frame = cap.read()
+            if not ok:
+                break
+            _camera["frame"] = frame
+            cv2.imshow("Jarvis Camera (Esc to close)", frame)
+            if cv2.waitKey(30) & 0xFF == 27:
+                break
+    finally:
+        cap.release()
+        cv2.destroyAllWindows()
+        _camera["frame"] = None
+
+
+@skill("Open the webcam in a window.")
+def open_camera():
+    import cv2  # noqa: F401  (fail early with a helpful message if missing)
+    if _camera["thread"] and _camera["thread"].is_alive():
+        return "The camera is already open."
+    _camera["stop"].clear()
+    _camera["thread"] = threading.Thread(target=_camera_loop, daemon=True)
+    _camera["thread"].start()
+    return "Camera is open. Press Escape or say close camera to close it."
+
+
+@skill("Close the webcam window.")
+def close_camera():
+    if not (_camera["thread"] and _camera["thread"].is_alive()):
+        return "The camera isn't open."
+    _camera["stop"].set()
+    _camera["thread"].join(timeout=3)
+    return "Camera closed."
+
+
+@skill("Take a photo with the webcam and save it in Jarvis's photos folder.")
+def take_photo():
+    import cv2
+    frame = _camera["frame"]
+    if frame is None:
+        cap = cv2.VideoCapture(0)
+        for _ in range(10):  # let the camera adjust its exposure
+            ok, frame = cap.read()
+        cap.release()
+        if not ok:
+            return "I couldn't use the camera."
+    path = _data_path("photos", datetime.datetime.now().strftime("photo_%Y%m%d_%H%M%S.jpg"))
+    cv2.imwrite(path, frame)
+    return f"Photo saved as {os.path.basename(path)} in the photos folder."
+
+
+# --------------------------------------------------------------------------
+# Productivity: to-do list, notes, long-term memory, contacts
+# --------------------------------------------------------------------------
+
+@skill("Add a task to the to-do list.", {"task": {"type": "string", "description": "The task."}}, required=["task"])
+def add_task(task):
+    tasks = _load_json("todo.json", [])
+    tasks.append({"task": str(task).strip(), "added": datetime.date.today().isoformat()})
+    _save_json("todo.json", tasks)
+    return f"Added {task} to your to-do list. You have {len(tasks)} task{'s' * (len(tasks) != 1)}."
+
+
+@skill("Read the to-do list.")
+def list_tasks():
+    tasks = _load_json("todo.json", [])
+    if not tasks:
+        return "Your to-do list is empty."
+    return f"You have {len(tasks)} task{'s' * (len(tasks) != 1)}: " + " ".join(
+        f"{i}. {t['task']}." for i, t in enumerate(tasks, 1))
+
+
+@skill("Mark a task as done and remove it from the to-do list, by its number or part of its text.",
+       {"which": {"type": "string", "description": "Task number (e.g. '2') or words from the task."}},
+       required=["which"])
+def complete_task(which):
+    tasks = _load_json("todo.json", [])
+    n = _number(str(which).replace("number", "").strip())
+    if isinstance(n, int) and 1 <= n <= len(tasks):
+        done = tasks.pop(n - 1)
+    else:
+        matches = [t for t in tasks if str(which).lower() in t["task"].lower()]
+        if not matches:
+            return f"I couldn't find a task matching {which}."
+        done = matches[0]
+        tasks.remove(done)
+    _save_json("todo.json", tasks)
+    return f"Nice work! I've ticked off {done['task']}."
+
+
+@skill("Delete every task on the to-do list. Asks the user to confirm first.",
+       confirm="Are you sure you want me to clear your whole to-do list?")
+def clear_tasks():
+    _save_json("todo.json", [])
+    return "Your to-do list is now empty."
+
+
+@skill("Save a note.", {"text": {"type": "string", "description": "The note."}}, required=["text"])
+def save_note(text):
+    with open(_data_path("notes.txt"), "a", encoding="utf-8") as f:
+        f.write(f"[{datetime.datetime.now():%Y-%m-%d %H:%M}] {str(text).strip()}\n")
+    return "Your note has been saved."
+
+
+@skill("Read the most recent notes.", {"count": {"type": "integer", "description": "How many (default 5)."}})
+def read_notes(count=5):
+    try:
+        with open(_data_path("notes.txt"), encoding="utf-8") as f:
+            notes = [line.strip() for line in f if line.strip()]
+    except FileNotFoundError:
+        notes = []
+    if not notes:
+        return "You don't have any notes yet."
+    recent = notes[-int(_number(count, 5)):]
+    return "Your latest notes: " + " ".join(re.sub(r"^\[[^\]]+\]\s*", "", n) + "." for n in recent)
+
+
+@skill("Remember a fact about the user for future conversations, e.g. their favourite food or a friend's birthday.",
+       {"fact": {"type": "string", "description": "The fact, written in the third person, e.g. 'Warda's favourite colour is blue'."}},
+       required=["fact"])
+def remember(fact):
+    memories = _load_json("memory.json", [])
+    memories.append({"fact": str(fact).strip(), "saved": datetime.date.today().isoformat()})
+    _save_json("memory.json", memories)
+    return "Got it, I'll remember that."
+
+
+@skill("Recall facts remembered about the user. Use before answering personal questions.",
+       {"query": {"type": "string", "description": "Optional word to filter by, e.g. 'birthday'. Empty for everything."}})
+def recall(query=""):
+    memories = _load_json("memory.json", [])
+    words = [w for w in re.findall(r"\w+", str(query).lower()) if len(w) > 2]
+    if words:
+        memories = [m for m in memories if any(w in m["fact"].lower() for w in words)]
+    if not memories:
+        return "I don't remember anything about that yet." if words else "I haven't saved any memories yet."
+    return "I remember: " + " ".join(m["fact"].rstrip(".") + "." for m in memories)
+
+
+@skill("Forget remembered facts that contain some text.",
+       {"text": {"type": "string", "description": "Words from the fact to forget."}}, required=["text"])
+def forget(text):
+    memories = _load_json("memory.json", [])
+    keep = [m for m in memories if str(text).lower() not in m["fact"].lower()]
+    _save_json("memory.json", keep)
+    removed = len(memories) - len(keep)
+    return f"Okay, I've forgotten {removed} thing{'s' * (removed != 1)}." if removed else "I didn't have anything like that saved."
+
+
+@skill("Save a WhatsApp contact so messages can be sent by name.",
+       {"name": {"type": "string", "description": "Contact name."},
+        "phone": {"type": "string", "description": "Phone number with country code, e.g. +923001234567."}},
+       required=["name", "phone"])
+def save_contact(name, phone):
+    phone = re.sub(r"[^\d+]", "", str(phone))
+    if not phone.startswith("+"):
+        return "Please include the country code, starting with plus."
+    contacts = _load_json("contacts.json", {})
+    contacts[str(name).lower().strip()] = phone
+    _save_json("contacts.json", contacts)
+    return f"Saved {name}'s number."
+
+
+@skill("Send a WhatsApp message through WhatsApp Web. Asks the user to confirm first.",
+       {"message": {"type": "string", "description": "The message text."},
+        "to": {"type": "string", "description": "Saved contact name or phone number with country code. Empty sends to the default number."}},
+       required=["message"], confirm="Should I send this WhatsApp message: {message}?")
+def send_whatsapp(message, to=""):
+    contacts = _load_json("contacts.json", {})
+    target = str(to).strip()
+    phone = contacts.get(target.lower()) or (re.sub(r"[^\d+]", "", target) if target else os.getenv("WHATSAPP_PHONE", ""))
+    if not phone or not phone.startswith("+"):
+        return f"I don't have a number for {target or 'the default contact'}. Save the contact first."
+    import pywhatkit
+    pywhatkit.sendwhatmsg_instantly(phone, str(message), wait_time=15, tab_close=True)
+    return "Your WhatsApp message has been sent."
+
+
+@skill("Open someone's Instagram profile, and optionally download their profile picture.",
+       {"username": {"type": "string", "description": "Instagram username."},
+        "download_picture": {"type": "boolean", "description": "Also save their profile picture."}},
+       required=["username"])
+def instagram_profile(username, download_picture=False):
+    import webbrowser
+    user = re.sub(r"[^\w.]", "", str(username).lower().replace(" ", ""))
+    webbrowser.open(f"https://www.instagram.com/{user}")
+    if str(download_picture).lower() not in ("true", "yes", "1"):
+        return f"Here is {user}'s Instagram profile."
+    import instaloader
+    loader = instaloader.Instaloader(dirname_pattern=_data_path("instagram", "{target}"), quiet=True)
+    loader.download_profile(user, profile_pic_only=True)
+    return f"Opened {user}'s profile and saved their profile picture in the instagram folder."
+
+
+# --------------------------------------------------------------------------
+# Help
+# --------------------------------------------------------------------------
+
+@skill("Describe what Jarvis can do.")
+def capabilities():
+    return ("I can open and close apps, websites and folders, find files, search Google, YouTube and Wikipedia, "
+            "and play music. I can check the weather, forecast, news, your location and internet, and system status, "
+            "battery, volume, brightness and windows. I can set timers, reminders and alarms, keep your to-do list, "
+            "notes and memories, translate, define words, do maths and currency conversion, take screenshots and "
+            "photos, send WhatsApp messages, and answer anything else you ask.")
+
+
+if __name__ == "__main__":
+    print(f"{len(SKILLS)} skills:")
+    for s in SKILLS.values():
+        print(f"  {s.name:20} {s.description}")

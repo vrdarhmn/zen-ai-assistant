@@ -1,0 +1,227 @@
+"""Offline tests for Jarvis's skills and command router.
+
+Run from the jarvis folder:  python -m unittest discover tests -v
+No microphone, internet or Claude credentials needed.
+"""
+
+import os
+import re
+import sys
+import tempfile
+import unittest
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+sys.path.insert(0, os.path.dirname(HERE))
+
+import skills  # noqa: E402
+import router  # noqa: E402
+
+
+class TempData(unittest.TestCase):
+    """Point Jarvis's data folder at a throwaway directory for each test."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self._old = skills.DATA_DIR
+        skills.DATA_DIR = self.tmp.name
+
+    def tearDown(self):
+        skills.DATA_DIR = self._old
+        self.tmp.cleanup()
+
+
+class TestToolDefinitions(unittest.TestCase):
+    def test_tools_are_valid_for_claude(self):
+        tools = skills.tool_definitions()
+        names = [t["name"] for t in tools]
+        self.assertGreaterEqual(len(tools), 50)
+        self.assertEqual(len(names), len(set(names)))
+        for t in tools:
+            self.assertRegex(t["name"], r"^[a-zA-Z0-9_-]{1,64}$")
+            self.assertTrue(t["description"])
+            schema = t["input_schema"]
+            self.assertEqual(schema["type"], "object")
+            for req in schema["required"]:
+                self.assertIn(req, schema["properties"], t["name"])
+            for name, prop in schema["properties"].items():
+                self.assertIn("type", prop, f"{t['name']}.{name}")
+
+    def test_every_route_points_at_a_real_skill(self):
+        for _, name, fixed, ask, _ in router.ROUTES:
+            if name == "open_anything":
+                continue
+            self.assertIn(name, skills.SKILLS)
+            params = skills.SKILLS[name].params
+            for key in list(fixed) + list(ask):
+                self.assertIn(key, params, f"{name}: {key}")
+
+
+class TestRouter(unittest.TestCase):
+    CASES = [
+        ("what time is it", "get_time_and_date", {}),
+        ("Jarvis, what's the date today?", "get_time_and_date", {}),
+        ("open notepad", "open_anything", {"name": "notepad"}),
+        ("please open my portfolio", "open_anything", {"name": "my portfolio"}),
+        ("close chrome", "close_app", {"name": "chrome"}),
+        ("open the camera", "open_camera", {}),
+        ("close camera", "close_camera", {}),
+        ("take a selfie", "take_photo", {}),
+        ("take a screenshot", "take_screenshot", {}),
+        ("weather in lahore", "weather", {"city": "lahore"}),
+        ("what's the weather like in karachi today", "weather", {"city": "karachi"}),
+        ("what's the weather", "weather", {}),
+        ("karachi weather", "weather", {"city": "karachi"}),
+        ("forecast for islamabad", "weather_forecast", {"city": "islamabad"}),
+        ("tell me the news", "news", {}),
+        ("news about cricket", "news", {"topic": "cricket"}),
+        ("set a timer for 5 minutes", "set_timer", {"minutes": 5}),
+        ("set a timer for 30 seconds", "set_timer", {"minutes": 0.5}),
+        ("start a 10 minute timer", "set_timer", {"minutes": 10}),
+        ("remind me to drink water in 20 minutes", "set_reminder", {"message": "drink water", "minutes": 20}),
+        ("remind me in 1 hour to call ammi", "set_reminder", {"message": "call ammi", "minutes": 60}),
+        ("set an alarm for 7:30 am", "set_alarm", {"time": "7:30 am"}),
+        ("play shape of you on youtube", "play_on_youtube", {"query": "shape of you"}),
+        ("search lofi music on youtube", "youtube_search", {"query": "lofi music"}),
+        ("play music", "play_local_music", {}),
+        ("pause the music", "media_control", {"action": "play_pause"}),
+        ("next song", "media_control", {"action": "next"}),
+        ("volume up", "set_volume", {"action": "up"}),
+        ("turn the volume down", "set_volume", {"action": "down"}),
+        ("mute", "set_volume", {"action": "mute"}),
+        ("set brightness to 60", "set_brightness", {"level": "60"}),
+        ("switch the window", "window_action", {"action": "switch"}),
+        ("shut down the computer", "power_action", {"action": "shutdown"}),
+        ("lock my laptop", "lock_computer", {}),
+        ("system info", "system_status", {}),
+        ("how much battery is left", "battery_status", {}),
+        ("what's my ip address", "network_info", {}),
+        ("where am i", "my_location", {}),
+        ("meaning of serendipity", "define_word", {"word": "serendipity"}),
+        ("translate good morning into urdu", "translate", {"text": "good morning", "language": "urdu"}),
+        ("convert 100 dollars to rupees", "convert_currency", {"amount": "100", "from_currency": "dollars", "to_currency": "rupees"}),
+        ("calculate 25 times 4", "calculate", {"expression": "25 times 4"}),
+        ("what is 15 plus 27", "calculate", {"expression": "15 plus 27"}),
+        ("tell me a joke", "tell_joke", {}),
+        ("flip a coin", "flip_coin", {}),
+        ("add buy milk to my to do list", "add_task", {"task": "buy milk"}),
+        ("add task finish assignment", "add_task", {"task": "finish assignment"}),
+        ("show my tasks", "list_tasks", {}),
+        ("complete task 2", "complete_task", {"which": "2"}),
+        ("take a note that the exam is on monday", "save_note", {"text": "the exam is on monday"}),
+        ("read my notes", "read_notes", {}),
+        ("remember that my favourite colour is purple", "remember", {"fact": "my favourite colour is purple"}),
+        ("what do you remember", "recall", {}),
+        ("do you remember my birthday", "recall", {"query": "birthday"}),
+        ("send a whatsapp message to ammi saying i'm on my way", "send_whatsapp", {"to": "ammi", "message": "i'm on my way"}),
+        ("read my clipboard", "read_clipboard", {}),
+        ("search wikipedia for alan turing", "wikipedia_summary", {"topic": "alan turing"}),
+        ("find the file named resume", "find_file", {"name": "resume"}),
+        ("search for best python courses", "google_search", {"query": "best python courses"}),
+        ("what can you do", "capabilities", {}),
+    ]
+
+    def test_cases(self):
+        for text, skill, args in self.CASES:
+            with self.subTest(text=text):
+                cmd = router.route(text)
+                self.assertIsNotNone(cmd, text)
+                self.assertEqual(cmd.skill, skill)
+                for k, v in args.items():
+                    self.assertEqual(cmd.args.get(k), v)
+
+    def test_missing_arguments_are_asked_for(self):
+        cmd = router.route("add a task")
+        self.assertEqual(cmd.ask, {"task": "What's the task?"})
+        cmd = router.route("translate")
+        self.assertEqual(set(cmd.ask), {"text", "language"})
+
+    def test_questions_go_to_claude(self):
+        for text in ["who won the cricket world cup in 1992",
+                     "write a poem about rain",
+                     "explain recursion simply",
+                     "it's about time"]:
+            with self.subTest(text=text):
+                self.assertIsNone(router.route(text))
+
+
+class TestMaths(unittest.TestCase):
+    def test_calculate(self):
+        self.assertEqual(skills.calculate("25 times 4"), "The answer is 100.")
+        self.assertEqual(skills.calculate("what is 15 plus 27"), "The answer is 42.")
+        self.assertEqual(skills.calculate("10 divided by 4"), "The answer is 2.5.")
+        self.assertEqual(skills.calculate("2^10"), "The answer is 1024.")
+        self.assertEqual(skills.calculate("square root of 144"), "The answer is 12.")
+        self.assertEqual(skills.calculate("15 percent of 2400"), "The answer is 360.")
+        self.assertIn("x = -2 or 2", skills.calculate("x**2 - 4 = 0"))
+
+    def test_calculate_rejects_code(self):
+        for bad in ["__import__('os').system('dir')", "open('secret.txt').read()", "exec('1')"]:
+            self.assertIn("only calculate", skills.calculate(bad))
+
+
+class TestProductivity(TempData):
+    def test_tasks(self):
+        skills.add_task("buy milk")
+        skills.add_task("finish assignment")
+        self.assertIn("2. finish assignment", skills.list_tasks())
+        self.assertIn("buy milk", skills.complete_task("1"))
+        self.assertIn("finish assignment", skills.complete_task("assignment"))
+        self.assertEqual(skills.list_tasks(), "Your to-do list is empty.")
+
+    def test_notes(self):
+        self.assertEqual(skills.read_notes(), "You don't have any notes yet.")
+        skills.save_note("exam on monday")
+        self.assertIn("exam on monday", skills.read_notes())
+
+    def test_memory(self):
+        skills.remember("Warda's favourite colour is purple")
+        skills.remember("Warda's birthday is in March")
+        self.assertIn("March", skills.recall("birthday"))
+        self.assertNotIn("purple", skills.recall("birthday"))
+        self.assertIn("forgotten 1", skills.forget("purple"))
+        self.assertNotIn("purple", skills.recall())
+
+    def test_risky_skills_need_confirmation(self):
+        skills.add_task("keep me")
+        old = skills.confirm
+        try:
+            skills.confirm = lambda q: False
+            self.assertIn("cancelled", skills.run("clear_tasks"))
+            self.assertIn("keep me", skills.list_tasks())
+            skills.confirm = lambda q: True
+            skills.run("clear_tasks")
+            self.assertEqual(skills.list_tasks(), "Your to-do list is empty.")
+        finally:
+            skills.confirm = old
+
+
+class TestRun(unittest.TestCase):
+    def test_unknown_and_missing(self):
+        self.assertIn("don't have a skill", skills.run("make_coffee"))
+        self.assertEqual(skills.run("define_word"), "I need the word for that.")
+
+    def test_errors_become_sentences(self):
+        def broken():
+            raise ValueError("boom")
+        self.assertEqual(skills.call(broken), "Sorry, that didn't work: boom")
+
+    def test_missing_package_message(self):
+        def needs_package():
+            import not_a_real_package  # noqa: F401
+        self.assertIn("pip install not_a_real_package", skills.call(needs_package))
+
+
+class TestHelpers(unittest.TestCase):
+    def test_parse_clock(self):
+        self.assertEqual(skills._parse_clock("7:30 am"), (7, 30))
+        self.assertEqual(skills._parse_clock("7:30 p.m"), (19, 30))
+        self.assertEqual(skills._parse_clock("12 am"), (0, 0))
+        self.assertEqual(skills._parse_clock("19:05"), (19, 5))
+        self.assertIsNone(skills._parse_clock("25:00"))
+
+    def test_time_text(self):
+        self.assertTrue(re.match(r"It's \d{1,2}:\d\d [AP]M on \w+, \d{1,2} \w+ \d{4}\.", skills.get_time_and_date()))
+
+
+if __name__ == "__main__":
+    unittest.main()
