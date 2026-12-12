@@ -79,11 +79,13 @@ Optional settings for `.env`: `ZEN_VOICE_NAME` (any edge-tts voice, default `en-
 
 ## The Unity frontend
 `unity/` is a Unity 6 project that gives Zen a futuristic 3D interface:
-- **A holographic core** that reacts to Zen's state. It's built from tilted rings, a cloud of 520 sparks, orbiting lights and a clock face. It turns teal when listening, amber and swirling when thinking, and ripples when speaking.
-- **A grid floor** that drifts towards you through rising dust.
-- **Panels** for live system telemetry (CPU, memory, battery, disk, network, a CPU history graph), weather, quick-command buttons, the clock, your to-do list, and reminders with focus time.
-- **A conversation log** that types Zen's replies out, plus a command bar with Send and Stop.
-
+- **A holographic core** that reacts to Zen's real voice and to your microphone. It's built from tilted rings, a cloud of 520 sparks, orbiting lights, a clock face and a ring of 120 waveform bars. It turns teal when listening, amber and swirling when thinking, and ripples with the voice when speaking.
+- **Bloom post-processing:** bright parts spill soft light, with a faint colour fringe towards the edges and a split-second glitch whenever Zen changes state.
+- **A boot sequence**, then panels that fade in one by one, with scanning lines sweeping across them.
+- **Live system telemetry:** CPU, memory, battery and disk meters, a one-minute CPU graph, network speed, and a process monitor showing the five busiest programs.
+- **Your day:** clock, date and weather; a to-do list where you click a task to tick it off; reminders; and a focus-session countdown, plus a ring around the core that empties as the session runs down.
+- **The conversation:** Zen's replies type themselves out. The command bar suggests matching skills as you type (Tab completes). Use **MIC** or **Ctrl+Space** to talk without saying "Hey Zen", and **Stop** to interrupt.
+- **Pop-up notifications** when a reminder or timer goes off.
 Everything is generated in code (two small glow shaders, no image files). Unity talks to Python through `bridge.py` over a local connection (`127.0.0.1:47800`) that nothing outside your laptop can reach.
 
 **Build it once:** open `unity/` in Unity Hub (Unity 6000.3), then choose the menu **Zen → Build Windows App**. This creates `unity/Build/Zen.exe`. From then on, `Start Zen.bat` / `python zen.py` opens the Unity frontend. Opening `Zen.exe` directly also starts Zen's Python core. Closing the window closes Zen. F11 toggles full screen.
