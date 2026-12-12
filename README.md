@@ -10,7 +10,7 @@ Created by **Warda Rehman**.
 - **It sees.** Claude can look at your screen ("explain this error", "summarise this page") or through the webcam ("what am I holding?").
 - **It acts.** Claude can call any of the 71 skills (and search the web) to get things done, not just talk about them.
 - **It's fast.** Common commands are matched instantly and for free. Claude's answers are spoken sentence by sentence as they stream in, and phrases Zen has said before play instantly from a cache.
-- **It's hands-free.** Say "Hey Zen", then ask follow-ups without the wake word. With the offline wake-word model, saying "Hey Zen" also interrupts it.
+- **It's hands-free.** Say "Hey Zen", then ask follow-ups without the wake word. The wake word runs offline, and saying "Zen" also interrupts it.
 - **It remembers.** Long-term memories, reminders and alarms that survive restarts, focus-time tracking, and routines you create just by asking.
 - **It's careful.** Shutting down, emptying the recycle bin, sending WhatsApp messages and clearing tasks always ask "are you sure?" first.
 
@@ -73,18 +73,21 @@ python zen.py --no-wake    # answer every phrase, no "Hey Zen" needed
 ```
 Say "bye" to stop, "stop" to cut Zen off. To see every skill: `python skills.py`.
 
-Optional settings for `.env`: `ZEN_VOICE_NAME` (any edge-tts voice, default `en-GB-RyanNeural`), `ZEN_VOICE_RATE` (-10 to 10), `ZEN_NEURAL_VOICE=off` (use the Windows voice), `ZEN_WAKE_THRESHOLD` (0 to 1, default 0.5; lower is more sensitive), `ZEN_LANGUAGE` (speech recognition language, default `en-IN`).
+Optional settings for `.env`: `ZEN_VOICE_NAME` (any edge-tts voice, default `en-GB-RyanNeural`), `ZEN_VOICE_RATE` (-10 to 10), `ZEN_NEURAL_VOICE=off` (use the Windows voice), `ZEN_WAKE_THRESHOLD` (custom wake-word models only: 0 to 1, default 0.5; lower is more sensitive), `ZEN_SPOTTER_MODEL` (folder of a different Vosk model), `ZEN_LANGUAGE` (speech recognition language, default `en-IN`).
 
 ## The "Hey Zen" wake word
-Zen hears its name in one of two ways:
-- **Name spotting (works out of the box).** Zen turns what it hears into text with speech recognition and wakes when you say "Zen". Simple, but it sends nearby speech to Google's speech service to check for the name.
-- **Offline model (recommended).** Train a custom [openWakeWord](https://github.com/dscripka/openWakeWord) model for "hey zen" with its free automatic training notebook (it uses synthetic voices, so no recordings are needed), and save it as `models/hey_zen.onnx`. Zen picks it up automatically: the wake word then runs privately on your laptop, reacts instantly, and can interrupt Zen mid-sentence.
+Zen listens for its name **offline, on your laptop**. A small [Vosk](https://alphacephei.com/vosk/) speech model (about 40 MB, downloaded automatically the first time Zen starts) listens only for "Zen". It also knows a list of soundalike words such as "seven", "then", "Jen" and "zinc", so those don't wake it by mistake. Nothing you say leaves the computer until you say the name. Only that one sentence is then sent to speech recognition, so "Hey Zen, what's the time?" works in one breath. Saying "Zen" while it's talking interrupts it.
 
+In tests with four different neural voices, it woke for every "Hey Zen" and ignored 78 of 80 sentences with similar sounds (the two misses were "zenith"). Checking the microphone uses a fraction of one CPU core, and it reacts about half a second after you stop speaking.
+
+Other options:
+- **Custom model.** Train an [openWakeWord](https://github.com/dscripka/openWakeWord) model for "hey zen" with its free automatic training notebook (synthetic voices, no recordings needed) and save it as `models/hey_zen.onnx`. Zen uses it instead of the spotter.
+- **Online fallback.** If the offline model can't be downloaded, Zen sends each phrase to Google's speech service and wakes when it contains "Zen".
 ## Tests
 ```bash
 python -m unittest discover tests -v
 ```
-29 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, and Claude's tool loop (using a fake Claude, so no API cost).
+30 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, and Claude's tool loop (using a fake Claude, so no API cost).
 
 ## Project structure
 | File | Purpose |
