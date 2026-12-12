@@ -1714,6 +1714,7 @@ def capabilities():
 
 
 import life  # noqa: E402  registers the life and trust skills (predictions, rulebook, capsules...)
+import eyes  # noqa: E402  registers eye contact (the particle entity looks at you via the webcam)
 
 if __name__ == "__main__":
     print(f"{len(SKILLS)} skills:")

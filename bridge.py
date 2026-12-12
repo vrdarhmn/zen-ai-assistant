@@ -59,7 +59,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 UNITY_APP = os.getenv("ZEN_UNITY_APP", os.path.join(HERE, "unity", "Build", "Zen.exe"))
 LISTEN = "\x00listen"   # same as zen.LISTEN: tells Zen to listen without the wake word
 KEEP = ("state", "stats", "tasks", "reminders", "weather", "procs", "focus", "skills",
-        "memories", "garden", "emotion", "life")  # replayed on connect
+        "memories", "garden", "emotion", "life", "eyes")  # replayed on connect
 
 
 class Bridge:

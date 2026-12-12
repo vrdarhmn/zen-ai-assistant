@@ -36,6 +36,9 @@ ROUTES = [
     (r"\b(?:what can you do|what are your (?:skills|features)|help me|^help)$", "capabilities", {}, {}, None),
     (r"^(?:what(?:'s| is) the )?(?:current )?time(?: is it)?(?: now)?$|^what time is it|\bwhat(?:'s| is) (?:the |today'?s )?(?:date|day)\b|\bwhat day is (?:it|today)", "get_time_and_date", {}, {}, None),
 
+    # eye contact (eyes.py): the particle entity follows your head through the webcam
+    (r"\b(?:turn off|stop|end|disable) (?:the )?eye contact\b|\beye contact off\b|\bstop (?:looking|staring) at me\b", "eye_contact", {"on": False}, {}, None),
+    (r"\b(?:turn on|start|enable) (?:the )?eye contact\b|^eye contact(?: on)?$|\blook at me\b|\bfollow me with your eyes\b", "eye_contact", {"on": True}, {}, None),
     # life and trust tools (life.py); before routines, so "incognito mode" isn't taken for a routine
     (r"\b(?:leave|exit|stop|end|turn off|close|quit|disable) (?:the )?incognito(?: mode)?\b|\bincognito (?:mode )?off\b", "incognito", {"on": False}, {}, None),
     (r"\bincognito\b|\bgo off the record\b", "incognito", {"on": True}, {}, None),

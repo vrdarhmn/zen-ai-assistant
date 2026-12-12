@@ -16,3 +16,6 @@ __pycache__/
 venv/
 
 models/vosk-model-*/
+# Downloaded face model for eye contact (fetched on first use)
+models/*.tflite
+models/*.part

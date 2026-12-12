@@ -729,3 +729,92 @@ class TestLife(TempData):
         steps = [s[0] for s in skills._routines()["work"]]
         self.assertEqual(steps, ["play_on_youtube", "quiet_mode", "start_focus"])
         self.assertEqual(router.route("start work mode").args, {"name": "work"})
+
+
+class TestEyeContact(unittest.TestCase):
+    """The webcam is never opened here: a fake camera and a fake face finder stand in."""
+
+    def setUp(self):
+        import eyes
+        self.eyes = eyes
+        self.sent = []
+        self.old_send = skills.frontend.get("send")
+        skills.frontend["send"] = lambda kind, data=None, /, **extra: self.sent.append((kind, data))
+
+    def tearDown(self):
+        self.eyes.stop()
+        skills.frontend["send"] = self.old_send
+
+    def test_gaze_is_mirrored_and_clamped(self):
+        self.assertEqual(self.eyes.to_gaze(0.5, 0.5), (0.0, 0.0))
+        x, y = self.eyes.to_gaze(0.3, 0.4)     # your face on the left of the picture = you leaned to your right
+        self.assertGreater(x, 0)
+        self.assertGreater(y, 0)                # higher in the picture = up
+        self.assertEqual(self.eyes.to_gaze(0.0, 1.0), (1.0, -1.0))
+
+    def test_routes(self):
+        for text in ("eye contact on", "turn on eye contact", "look at me"):
+            with self.subTest(text=text):
+                self.assertEqual(router.route(text).skill, "eye_contact")
+                self.assertEqual(router.route(text).args, {"on": True})
+        for text in ("eye contact off", "turn off eye contact", "stop looking at me"):
+            with self.subTest(text=text):
+                self.assertEqual(router.route(text).args, {"on": False})
+
+    def test_follows_a_face_then_closes_the_camera(self):
+        import threading
+
+        class FakeCamera:
+            released = False
+            def read(self):
+                return True, "frame"
+            def release(self):
+                self.released = True
+
+        class FakeFinder:
+            closed = False
+            def __init__(self):
+                self.spots = iter([(0.3, 0.5)] * 5)
+            def find(self, frame):
+                return next(self.spots, None)
+            def close(self):
+                self.closed = True
+
+        camera, finder = FakeCamera(), FakeFinder()
+        reply = self.eyes.start(finder=finder, camera=camera)
+        self.assertIn("nothing is recorded", reply)
+        self.assertTrue(self.eyes.is_on())
+        self.assertIn("already on", self.eyes.start(finder=finder, camera=camera))
+        deadline = threading.Event()
+        for _ in range(40):
+            if any(k == "gaze" for k, _ in self.sent):
+                break
+            deadline.wait(0.05)
+        gazes = [d for k, d in self.sent if k == "gaze"]
+        self.assertTrue(gazes and gazes[0]["seen"] and gazes[0]["x"] > 0)
+        self.assertIn("webcam is closed", self.eyes.stop())
+        self.assertFalse(self.eyes.is_on())
+        self.assertTrue(camera.released and finder.closed)
+        self.assertEqual(self.sent[-1], ("eyes", {"on": False}))
+
+    def test_no_camera_is_a_friendly_message(self):
+        class FakeFinder:
+            def close(self):
+                pass
+        original = self.eyes._open_camera
+        self.eyes._open_camera = lambda: None
+        try:
+            self.assertIn("couldn't open your webcam", self.eyes.start(finder=FakeFinder()))
+        finally:
+            self.eyes._open_camera = original
+        self.assertFalse(self.eyes.is_on())
+
+    def test_face_finder_runs_on_a_blank_frame(self):
+        if not os.path.exists(self.eyes.MODEL):
+            self.skipTest("face model not downloaded yet")
+        import numpy
+        finder = self.eyes.FaceFinder()
+        try:
+            self.assertIsNone(finder.find(numpy.zeros((360, 640, 3), dtype=numpy.uint8)))
+        finally:
+            finder.close()

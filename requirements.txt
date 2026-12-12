@@ -21,3 +21,4 @@ opencv-python      # camera, photos and camera vision
 pywhatkit          # WhatsApp messages, playing YouTube songs
 pyjokes            # jokes (falls back to built-in ones)
 instaloader        # Instagram profile pictures
+mediapipe          # eye contact: finds your head on the webcam (only when turned on)
