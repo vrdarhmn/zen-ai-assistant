@@ -36,6 +36,14 @@ namespace Zen
         public float Voice;          // 0..1 loudness of Zen's voice right now
         public float Mic;            // 0..1 loudness of the microphone right now
         public float FocusProgress = -1;   // 0..1 through a focus session, or -1 for none
+        public float Valence;              // -1 sad .. 1 happy (from the last reply)
+        public float Arousal = 0.3f;       // 0 calm .. 1 excited
+        public float Confidence = 1f;      // 0 unsure .. 1 sure: below ~0.7 the core flickers
+        public readonly float[] Bands = new float[8];   // Zen's voice spectrum, low to high
+        float flicker = 1f;
+
+        /// <summary>A bloom of light: Zen found an answer.</summary>
+        public void Burst() => pulse = Mathf.Max(pulse, 1f);
 
         const int Bars = 120;
         Mesh wave, focusArc;
@@ -127,6 +135,9 @@ namespace Zen
         void UpdateWave(float dt)
         {
             const float inner = 2.5f, width = 0.022f;
+            float spectrum = 0;
+            foreach (var b in Bands) spectrum += b;
+            spectrum /= Bands.Length;
             float amp = voiceSmooth * 0.65f + micSmooth * 0.45f + (State == "listening" ? 0.05f : 0f) + pulse * 0.15f;
             for (int i = 0; i < Bars; i++)
             {
@@ -135,6 +146,14 @@ namespace Zen
                 float shape = 0.55f * Mathf.Abs(Mathf.Sin(k * 9.1f + time * 8.3f))
                             + 0.30f * Mathf.Abs(Mathf.Sin(k * 23.7f - time * 5.1f))
                             + 0.15f * Mathf.Abs(Mathf.Sin(k * 41.3f + time * 13.7f));
+                if (spectrum > 0.02f)
+                {
+                    // real voice spectrum: low notes at the top of the ring, high notes at the bottom
+                    float pos = k * (Bands.Length - 1);
+                    int b = Mathf.Min(Bands.Length - 2, (int)pos);
+                    float band = Mathf.Lerp(Bands[b], Bands[b + 1], pos - b);
+                    shape = Mathf.Lerp(shape, band * (0.8f + 0.2f * Mathf.Sin(i * 1.7f + time * 20f)) * 1.6f, 0.8f);
+                }
                 float h = 0.012f + amp * shape * (1.1f - k * 0.5f);
                 float a = (i + 0.5f) / Bars * Mathf.PI * 2 + Mathf.PI / 2;
                 var dir = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0);
@@ -263,9 +282,18 @@ namespace Zen
 
             var mood = ZenStyle.MoodFor(State);
             float k = 1 - Mathf.Exp(-dt * 3.5f);     // smooth, frame-rate independent easing
-            color = Color.Lerp(color, mood.color, k);
-            spin = Mathf.Lerp(spin, mood.spin, k);
-            energy = Mathf.Lerp(energy, Mathf.Clamp01(mood.energy + Level * 0.3f), k);
+            // emotion engine: happy replies warm the core towards mint, worried ones cool it to violet,
+            // excitement speeds it up (thinking and listening keep their own colours)
+            var target = mood.color;
+            if (State == "idle" || State == "speaking" || State == "sleeping")
+                target = Color.Lerp(target, Valence >= 0 ? ZenStyle.Hex("#7dffd6") : ZenStyle.Violet, Mathf.Abs(Valence) * 0.45f);
+            color = Color.Lerp(color, target, k);
+            spin = Mathf.Lerp(spin, mood.spin * (0.8f + Arousal * 0.7f), k);
+            energy = Mathf.Lerp(energy, Mathf.Clamp01(mood.energy + Level * 0.3f + Arousal * 0.15f), k);
+            // when Zen isn't sure, it literally flickers
+            float doubt = Mathf.Clamp01((0.7f - Confidence) / 0.5f);
+            float noise = Mathf.PerlinNoise(time * 9f, 0.37f);
+            flicker = doubt > 0 ? 1f - doubt * 0.55f * (noise > 0.55f ? 1f : noise * 0.6f) : 1f;
 
             // follow the real voice/mic: rise fast, fall slowly, like a VU meter
             voiceSmooth = Voice > voiceSmooth ? Mathf.Lerp(voiceSmooth, Voice, 1 - Mathf.Exp(-dt * 30)) : Mathf.Lerp(voiceSmooth, Voice, 1 - Mathf.Exp(-dt * 6));
@@ -279,7 +307,7 @@ namespace Zen
             // the heart: a soft glow that breathes, with a white-hot middle
             float heartSize = 1.55f + 0.35f * energy + 0.35f * beat * energy + pulse * 0.9f;
             heart.transform.localScale = Vector3.one * heartSize * 1.6f;
-            Tint(heart, color, 0.55f + 0.35f * energy);
+            Tint(heart, color, (0.55f + 0.35f * energy) * flicker);
             heartCore.transform.localScale = Vector3.one * (0.55f + 0.25f * beat * energy);
             Tint(heartCore, Color.Lerp(color, Color.white, 0.75f), 0.35f + 0.4f * energy);
             Tint(haze, color, 0.06f + 0.06f * energy + pulse * 0.1f);
@@ -288,7 +316,7 @@ namespace Zen
             foreach (var ring in rings)
             {
                 ring.t.Rotate(ring.axis, ring.speed * spin * dt, Space.Self);
-                float a = ring.alpha * (0.35f + 0.65f * energy) + pulse * 0.3f;
+                float a = (ring.alpha * (0.35f + 0.65f * energy) + pulse * 0.3f) * flicker;
                 Tint(ring.line, color, a);
                 if (ring.halo != null) Tint(ring.halo, color, a * 0.16f);
             }
@@ -324,7 +352,12 @@ namespace Zen
                 p = new Vector3(p.x * cs - p.z * sn, p.y, p.x * sn + p.z * cs);
 
                 float wave = 0;
-                if (State == "speaking") wave = Mathf.Sin(time * 11f - p.y * 6f) * 0.11f * beat;
+                if (State == "speaking")
+                {
+                    // each latitude of the sphere listens to one frequency band: the voice becomes visible
+                    int band = Mathf.Clamp((int)((p.y + 1) * 0.5f * Bands.Length), 0, Bands.Length - 1);
+                    wave = Mathf.Sin(time * 11f - p.y * 6f) * 0.06f * beat + Bands[band] * 0.22f * Mathf.Abs(Mathf.Sin(time * 17f + i * 0.31f));
+                }
                 else if (State == "listening") wave = Mathf.Sin(time * 5f + i) * 0.04f + 0.08f * beat;
                 else wave = Mathf.Sin(time * 1.3f + i * 0.37f) * 0.02f;
                 points[i].position = p * (radius + wave + pulse * 0.25f);
