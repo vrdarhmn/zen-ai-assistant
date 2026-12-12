@@ -33,6 +33,15 @@ namespace Zen
 
         public string State = "starting";
         public float Level;          // 0..1 extra liveliness, e.g. while text is arriving
+        public float Voice;          // 0..1 loudness of Zen's voice right now
+        public float Mic;            // 0..1 loudness of the microphone right now
+        public float FocusProgress = -1;   // 0..1 through a focus session, or -1 for none
+
+        const int Bars = 120;
+        Mesh wave, focusArc;
+        Renderer waveRenderer, focusRenderer, focusTrack;
+        Vector3[] waveVerts;
+        float voiceSmooth, micSmooth, shownFocus = -2;
 
         readonly List<Ring> rings = new List<Ring>();
         readonly List<Orbiter> orbiters = new List<Orbiter>();
@@ -85,6 +94,78 @@ namespace Zen
             AddOrbiter(rings[8].t, 3.05f, 22f, 1.0f);
 
             BuildSparks();
+            BuildWave();
+
+            focusTrack = ZenStyle.Show("FocusTrack", transform, ZenStyle.Circle(2.68f, 0.012f), glowLine, ZenStyle.Teal);
+            focusArc = new Mesh { name = "FocusArc" };
+            focusRenderer = ZenStyle.Show("FocusArc", transform, focusArc, glowLine, ZenStyle.Teal);
+        }
+
+        /// <summary>A ring of bars around the core that moves with Zen's voice and your microphone.</summary>
+        void BuildWave()
+        {
+            wave = new Mesh { name = "VoiceWave" };
+            waveVerts = new Vector3[Bars * 4];
+            var uvs = new Vector2[Bars * 4];
+            var tris = new int[Bars * 6];
+            for (int i = 0; i < Bars; i++)
+            {
+                int v = i * 4;
+                uvs[v] = new Vector2(0, 0); uvs[v + 1] = new Vector2(0, 1);
+                uvs[v + 2] = new Vector2(1, 0); uvs[v + 3] = new Vector2(1, 1);
+                int t = i * 6;
+                tris[t] = v; tris[t + 1] = v + 1; tris[t + 2] = v + 2;
+                tris[t + 3] = v + 1; tris[t + 4] = v + 3; tris[t + 5] = v + 2;
+            }
+            wave.vertices = waveVerts;
+            wave.uv = uvs;
+            wave.triangles = tris;
+            wave.bounds = new Bounds(Vector3.zero, Vector3.one * 8);
+            waveRenderer = ZenStyle.Show("VoiceWave", transform, wave, glowLine, color);
+        }
+
+        void UpdateWave(float dt)
+        {
+            const float inner = 2.5f, width = 0.022f;
+            float amp = voiceSmooth * 0.65f + micSmooth * 0.45f + (State == "listening" ? 0.05f : 0f) + pulse * 0.15f;
+            for (int i = 0; i < Bars; i++)
+            {
+                // mirror left and right so the shape is symmetrical, like a spectrum
+                float k = Mathf.Min(i, Bars - i) / (float)(Bars / 2);
+                float shape = 0.55f * Mathf.Abs(Mathf.Sin(k * 9.1f + time * 8.3f))
+                            + 0.30f * Mathf.Abs(Mathf.Sin(k * 23.7f - time * 5.1f))
+                            + 0.15f * Mathf.Abs(Mathf.Sin(k * 41.3f + time * 13.7f));
+                float h = 0.012f + amp * shape * (1.1f - k * 0.5f);
+                float a = (i + 0.5f) / Bars * Mathf.PI * 2 + Mathf.PI / 2;
+                var dir = new Vector3(Mathf.Cos(a), Mathf.Sin(a), 0);
+                var side = new Vector3(-dir.y, dir.x, 0) * width;
+                Vector3 p0 = dir * inner, p1 = dir * (inner + h);
+                int v = i * 4;
+                waveVerts[v] = p0 - side; waveVerts[v + 1] = p0 + side;
+                waveVerts[v + 2] = p1 - side; waveVerts[v + 3] = p1 + side;
+            }
+            wave.vertices = waveVerts;
+            Tint(waveRenderer, Color.Lerp(color, Color.white, 0.25f), 0.25f + 0.75f * Mathf.Clamp01(amp * 2.5f));
+        }
+
+        void UpdateFocus(float dt)
+        {
+            bool on = FocusProgress >= 0;
+            Tint(focusTrack, ZenStyle.Teal, on ? 0.18f : 0f);
+            if (!on) { Tint(focusRenderer, ZenStyle.Teal, 0f); return; }
+            float p = Mathf.Clamp01(FocusProgress);
+            if (Mathf.Abs(p - shownFocus) > 0.001f)
+            {
+                shownFocus = p;
+                var arc = ZenStyle.Arcs(2.68f, 0.05f, new[] { new Vector2(90, -360 * Mathf.Max(0.002f, 1 - p)) }, 2f);
+                focusArc.Clear();
+                focusArc.vertices = arc.vertices;
+                focusArc.uv = arc.uv;
+                focusArc.triangles = arc.triangles;
+                focusArc.RecalculateBounds();
+                Destroy(arc);
+            }
+            Tint(focusRenderer, ZenStyle.Teal, 0.75f + 0.25f * Mathf.Sin(time * 2f));
         }
 
         void AddRing(string name, Mesh mesh, Vector3 tilt, Vector3 axis, float speed, float alpha, bool halo)
@@ -186,9 +267,14 @@ namespace Zen
             spin = Mathf.Lerp(spin, mood.spin, k);
             energy = Mathf.Lerp(energy, Mathf.Clamp01(mood.energy + Level * 0.3f), k);
 
-            float beat = State == "speaking" ? Mathf.Abs(Mathf.Sin(time * 7.5f)) * 0.6f + Mathf.Abs(Mathf.Sin(time * 13.1f)) * 0.4f
-                       : State == "listening" ? 0.5f + 0.5f * Mathf.Sin(time * 4f)
-                       : 0.5f + 0.5f * Mathf.Sin(time * 1.6f);
+            // follow the real voice/mic: rise fast, fall slowly, like a VU meter
+            voiceSmooth = Voice > voiceSmooth ? Mathf.Lerp(voiceSmooth, Voice, 1 - Mathf.Exp(-dt * 30)) : Mathf.Lerp(voiceSmooth, Voice, 1 - Mathf.Exp(-dt * 6));
+            micSmooth = Mic > micSmooth ? Mathf.Lerp(micSmooth, Mic, 1 - Mathf.Exp(-dt * 30)) : Mathf.Lerp(micSmooth, Mic, 1 - Mathf.Exp(-dt * 6));
+            float fakeBeat = State == "speaking" ? Mathf.Abs(Mathf.Sin(time * 7.5f)) * 0.6f + Mathf.Abs(Mathf.Sin(time * 13.1f)) * 0.4f
+                           : State == "listening" ? 0.5f + 0.5f * Mathf.Sin(time * 4f)
+                           : 0.5f + 0.5f * Mathf.Sin(time * 1.6f);
+            float heard = Mathf.Clamp01(Mathf.Max(voiceSmooth * 1.6f, micSmooth * 1.4f));
+            float beat = Mathf.Lerp(fakeBeat, heard, heard > 0.02f ? 0.85f : 0f);
 
             // the heart: a soft glow that breathes, with a white-hot middle
             float heartSize = 1.55f + 0.35f * energy + 0.35f * beat * energy + pulse * 0.9f;
@@ -216,6 +302,8 @@ namespace Zen
             }
 
             UpdateSparks(beat);
+            UpdateWave(dt);
+            UpdateFocus(dt);
             // the whole core sways gently, so the tilted rings show their depth
             transform.localRotation = Quaternion.Euler(Mathf.Sin(time * 0.21f) * 9f, Mathf.Sin(time * 0.17f) * 16f, 0);
             heart.transform.rotation = heartCore.transform.rotation = haze.transform.rotation = flare.transform.rotation = Quaternion.identity;
