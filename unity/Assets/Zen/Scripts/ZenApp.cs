@@ -105,7 +105,7 @@ namespace Zen
                 case "you":
                 case "zen":
                 case "tool":
-                    hud.AddMessage(type, data as string);
+                    hud.AddMessage(type, data as string, msg.Str("at", null), msg.Bool("replay"));
                     break;
                 case "stats":
                     if (data is Dictionary<string, object> stats) hud.SetStats(stats);

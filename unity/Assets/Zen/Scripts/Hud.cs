@@ -108,7 +108,7 @@ namespace Zen
         void BuildLeft()
         {
             var col = Column("Left", 0);
-            var sys = Panel(col, "01", "SYSTEM TELEMETRY", 0, 368, 0.1f);
+            var sys = Panel(col, "01", "SYSTEM TELEMETRY", 0, 392, 0.1f);
             float y = -52;
             foreach (var name in new[] { "CPU", "MEMORY", "BATTERY", "DISK" })
             {
@@ -118,7 +118,7 @@ namespace Zen
             var graphLabel = Label(sys, "CPU · LAST MINUTE", 12, ZenStyle.Dim, TextAnchor.UpperLeft);
             Place(graphLabel.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(22, y - 4), new Vector2(-44, 18));
             var graph = Rect("History", sys);
-            Place(graph, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(22, y - 26), new Vector2(-44, 54));
+            Place(graph, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(22, y - 26), new Vector2(-44, 84));
             var floor = Img("Base", graph, ZenStyle.PanelEdge);
             Place(floor.rectTransform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(0.5f, 0), Vector2.zero, new Vector2(0, 1));
             history = new Image[cpuHistory.Length];
@@ -136,11 +136,11 @@ namespace Zen
             netLabel = Label(sys, "NETWORK  ·  waiting for data", 13, ZenStyle.Dim, TextAnchor.UpperLeft);
             Place(netLabel.rectTransform, new Vector2(0, 0), new Vector2(1, 0), new Vector2(0, 0), new Vector2(22, 12), new Vector2(-44, 20));
 
-            var atmo = Panel(col, "02", "ATMOSPHERE", -390, 150, 0.2f);
+            var atmo = Panel(col, "02", "ATMOSPHERE", -414, 190, 0.2f);
             weather = Body(atmo, "Scanning local weather…", 17);
 
-            var quick = Panel(col, "03", "QUICK COMMANDS", -562, 214, 0.3f);
-            string[] commands = { "Good morning", "Study mode", "What's on my screen?", "Weather", "Tell me a joke", "My to-do list" };
+            var quick = Panel(col, "03", "QUICK COMMANDS", -626, 320, 0.3f);
+            string[] commands = { "Good morning", "Study mode", "What's on my screen?", "Weather", "Tell me a joke", "My to-do list", "Battery status", "Latest news" };
             for (int i = 0; i < commands.Length; i++)
             {
                 int r = i / 2, c = i % 2;
@@ -148,8 +148,8 @@ namespace Zen
                 var rt = (RectTransform)chip.transform;
                 rt.anchorMin = rt.anchorMax = new Vector2(c * 0.5f, 1);
                 rt.pivot = new Vector2(0, 1);
-                rt.anchoredPosition = new Vector2(c == 0 ? 20 : 6, -52 - r * 50);
-                rt.sizeDelta = new Vector2((Side - 52) / 2f, 40);
+                rt.anchoredPosition = new Vector2(c == 0 ? 20 : 6, -56 - r * 62);
+                rt.sizeDelta = new Vector2((Side - 52) / 2f, 48);
                 string cmd = commands[i];
                 chip.onClick.AddListener(() => Command?.Invoke(cmd));
             }
@@ -166,9 +166,9 @@ namespace Zen
             date = Label(chrono, "", 17, ZenStyle.Dim, TextAnchor.UpperLeft);
             Place(date.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(22, -128), new Vector2(-44, 28));
 
-            var todo = Panel(col, "05", "TO-DO", -198, 300, 0.25f);
+            var todo = Panel(col, "05", "TO-DO", -198, 380, 0.25f);
             tasks = Body(todo, "", 17);
-            var rem = Panel(col, "06", "REMINDERS · FOCUS", -520, 256, 0.35f);
+            var rem = Panel(col, "06", "REMINDERS · FOCUS", -600, 346, 0.35f);
             reminders = Body(rem, "", 17);
         }
 
@@ -261,7 +261,7 @@ namespace Zen
             linkLabel.color = on ? ZenStyle.Text : ZenStyle.Red;
         }
 
-        public void AddMessage(string who, string text)
+        public void AddMessage(string who, string text, string at = null, bool instant = false)
         {
             if (string.IsNullOrEmpty(text)) return;
             var entry = Rect("Entry", log);
@@ -278,12 +278,12 @@ namespace Zen
             else
             {
                 bool you = who == "you";
-                var name = Label(entry, (you ? "YOU" : "ZEN") + "  ·  " + DateTime.Now.ToString("HH:mm"), 13,
+                var name = Label(entry, (you ? "YOU" : "ZEN") + "  ·  " + (at ?? DateTime.Now.ToString("HH:mm")), 13,
                                  you ? ZenStyle.Green : ZenStyle.Cyan, TextAnchor.UpperLeft, FontStyle.Bold);
                 name.horizontalOverflow = HorizontalWrapMode.Overflow;
-                var body = Label(entry, you ? text : "", 19, you ? ZenStyle.Text.WithAlpha(0.85f) : ZenStyle.Text, TextAnchor.UpperLeft);
+                var body = Label(entry, you || instant ? text : "", 19, you ? ZenStyle.Text.WithAlpha(0.85f) : ZenStyle.Text, TextAnchor.UpperLeft);
                 body.horizontalOverflow = HorizontalWrapMode.Wrap;
-                if (!you) StartCoroutine(TypeOut(body, text));
+                if (!you && !instant) StartCoroutine(TypeOut(body, text));
             }
             while (log.childCount > 60) DestroyImmediate(log.GetChild(0).gameObject);
             StartCoroutine(ScrollToEnd());
@@ -395,7 +395,7 @@ namespace Zen
             for (int i = 0; i < history.Length; i++)
             {
                 float v = cpuHistory[i];
-                history[i].rectTransform.sizeDelta = new Vector2(0, Mathf.Max(1, v / 100f * 52));
+                history[i].rectTransform.sizeDelta = new Vector2(0, Mathf.Max(1, v / 100f * 82));
                 history[i].color = (v > 85 ? ZenStyle.Red : mood).WithAlpha(0.25f + 0.75f * i / history.Length);
             }
 
