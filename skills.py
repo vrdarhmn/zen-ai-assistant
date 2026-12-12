@@ -100,6 +100,10 @@ frontend = {"send": None}
 
 def publish(kind, data=None, /, **extra):
     """Tell the frontend that something happened, e.g. publish("view", "palace")."""
+    if kind == "memory_recalled" and data:  # "why did you say that?" lists the memories an answer used
+        import life
+        for ident in data:
+            life.trace("memories", ident)
     send = frontend.get("send")
     if send:
         try:
@@ -128,7 +132,20 @@ def run(name, args=None):
     missing = [p for p in s.required if p not in args]
     if missing:
         return f"I need the {', '.join(missing)} for that."
-    if s.confirm:
+    import life
+    life.trace("tools", name)
+    verdict = life.check_rules(name, args)   # the user's rulebook comes before everything
+    if verdict:
+        kind, rule = verdict
+        life.trace("rules", rule)
+        if kind == "never":
+            publish("rule_checked", {"rule": rule, "verdict": "blocked"})
+            return f"I didn't do that, because your rulebook says: {rule}."
+        publish("rule_checked", {"rule": rule, "verdict": "asking"})
+        if not confirm(f"Your rule says: {rule}. Should I go ahead anyway?"):
+            return "Okay, I've left it, as your rule says."
+        publish("rule_checked", {"rule": rule, "verdict": "allowed"})
+    if s.confirm and not verdict:
         question = s.confirm.format(**{p: args.get(p, "") for p in s.params})
         if not confirm(question):
             return "Okay, I've cancelled that."
@@ -1275,6 +1292,9 @@ def clear_tasks():
 
 @skill("Save a note.", {"text": {"type": "string", "description": "The note."}}, required=["text"])
 def save_note(text):
+    import life
+    if life.private():
+        return "I'm in incognito, so I won't save that note."
     with open(_data_path("notes.txt"), "a", encoding="utf-8") as f:
         f.write(f"[{datetime.datetime.now():%Y-%m-%d %H:%M}] {str(text).strip()}\n")
     return "Your note has been saved."
@@ -1297,9 +1317,13 @@ def read_notes(count=5):
        {"fact": {"type": "string", "description": "The fact, written in the third person, e.g. 'Warda's favourite colour is blue'."}},
        required=["fact"])
 def remember(fact):
+    import life
+    if life.private():
+        return "I'm in incognito, so I won't remember that."
     memories = _load_json("memory.json", [])
     memories.append({"fact": str(fact).strip(), "saved": datetime.date.today().isoformat()})
     _save_json("memory.json", memories)
+    life.remembered(str(fact).strip())  # for "forget that", and notes about people
     return "Got it, I'll remember that."
 
 
@@ -1361,14 +1385,31 @@ def _friendly_date(iso):
     return "Today" if days == 0 else "Yesterday" if days == 1 else f"On {d:%d %B}".replace(" 0", " ")
 
 
-@skill("Forget remembered facts that contain some text.",
-       {"text": {"type": "string", "description": "Words from the fact to forget."}}, required=["text"])
+@skill("Forget remembered facts and notes that contain some text, for real: they're deleted, along with any "
+       "spoken copies. Use 'that' to forget the last thing remembered.",
+       {"text": {"type": "string", "description": "Words from the fact to forget, or 'that' for the last one."}},
+       required=["text"])
 def forget(text):
+    import life
+    text = life.forgetting(text)  # resolves "that", dissolves the stars, purges spoken copies
+    if not text:
+        return "I don't know what to forget. Tell me some words from it."
+    needle = text.lower()
     memories = _load_json("memory.json", [])
-    keep = [m for m in memories if str(text).lower() not in m["fact"].lower()]
+    keep = [m for m in memories if needle not in m["fact"].lower()]
     _save_json("memory.json", keep)
     removed = len(memories) - len(keep)
-    return f"Okay, I've forgotten {removed} thing{'s' * (removed != 1)}." if removed else "I didn't have anything like that saved."
+    try:
+        with open(_data_path("notes.txt"), encoding="utf-8-sig") as f:
+            notes = f.readlines()
+        kept_notes = [n for n in notes if needle not in n.lower()]
+        if len(kept_notes) != len(notes):
+            with open(_data_path("notes.txt"), "w", encoding="utf-8") as f:
+                f.writelines(kept_notes)
+            removed += len(notes) - len(kept_notes)
+    except FileNotFoundError:
+        pass
+    return f"Okay, I've forgotten {removed} thing{'s' * (removed != 1)}. It's deleted for good." if removed else "I didn't have anything like that saved."
 
 
 @skill("Save a WhatsApp contact so messages can be sent by name.",
@@ -1578,6 +1619,8 @@ DEFAULT_ROUTINES = {
             ("set_timer", {"minutes": 10, "label": "calm break"})],
     "night": [("dark_mode", {"on": True}), ("set_brightness", {"level": "30"}), ("list_reminders", {})],
     "break": [("play_on_youtube", {"query": "relaxing music"}), ("set_timer", {"minutes": 10, "label": "break"})],
+    "work": [("play_on_youtube", {"query": "deep focus music for work"}), ("quiet_mode", {"on": True}),
+             ("start_focus", {"minutes": 25, "task": "work"})],
 }
 _routine_depth = threading.local()
 
@@ -1669,6 +1712,8 @@ def capabilities():
             "photos, send WhatsApp messages, look at your screen or through the camera, give you a daily briefing, "
             "run routines like study mode, time your focus sessions, and answer anything else you ask.")
 
+
+import life  # noqa: E402  registers the life and trust skills (predictions, rulebook, capsules...)
 
 if __name__ == "__main__":
     print(f"{len(SKILLS)} skills:")

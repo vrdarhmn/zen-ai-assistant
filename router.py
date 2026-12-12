@@ -36,6 +36,43 @@ ROUTES = [
     (r"\b(?:what can you do|what are your (?:skills|features)|help me|^help)$", "capabilities", {}, {}, None),
     (r"^(?:what(?:'s| is) the )?(?:current )?time(?: is it)?(?: now)?$|^what time is it|\bwhat(?:'s| is) (?:the |today'?s )?(?:date|day)\b|\bwhat day is (?:it|today)", "get_time_and_date", {}, {}, None),
 
+    # life and trust tools (life.py); before routines, so "incognito mode" isn't taken for a routine
+    (r"\b(?:leave|exit|stop|end|turn off|close|quit|disable) (?:the )?incognito(?: mode)?\b|\bincognito (?:mode )?off\b", "incognito", {"on": False}, {}, None),
+    (r"\bincognito\b|\bgo off the record\b", "incognito", {"on": True}, {}, None),
+    (r"\b(?:turn off|stop|end|leave|disable|exit) (?:the )?quiet mode\b|\bquiet mode off\b", "quiet_mode", {"on": False}, {}, None),
+    (r"^(?:turn on |start |enter |go into )?quiet mode(?: on)?$|\bdon'?t (?:interrupt|disturb) me\b", "quiet_mode", {"on": True}, {}, None),
+    (r"\binterrupt me (?:at most |no more than |only |up to )?(?P<count>\d+|one|two|three|four|five|six|seven|eight|nine|ten|zero) times?(?: a| per| each| every)? day"
+     r"|\binterrupt(?:ion)? budget (?:to |of |is )?(?P<count2>\d+)", "set_interrupt_budget", {}, {}, None),
+    (r"\bwhat did i miss\b|\banything i missed\b|\bwhat did you hold back\b", "what_did_i_miss", {}, {}, None),
+    (r"\bwhy did you (?:say|do|answer|suggest) (?:that|this)\b|^why(?: that| though)?$|\bhow did you (?:know|get) that\b|\bexplain (?:your|that) answer\b", "why_did_you_say_that", {}, {}, None),
+
+    (r"\b(?:my )?prediction (?:about |that )?(?P<which>.+?) (?:didn'?t come true|did not come true|was wrong|didn'?t happen|failed)$", "resolve_prediction", {"came_true": False}, {}, None),
+    (r"\b(?:my )?prediction (?:about |that )?(?P<which>.+?) (?:came true|was right|happened)$", "resolve_prediction", {"came_true": True}, {}, None),
+    (r"\bprediction ledger\b|\bhow (?:accurate|calibrated|good) (?:am i|are my predictions)\b|\bcalibration score\b|^(?:show |read )?(?:me )?my predictions$", "prediction_ledger", {}, {}, None),
+    (r"^i(?:'m| am) (?P<confidence>\d{1,3}) ?(?:%|percent) (?:sure|confident) (?:that )?(?P<claim>.+)", "predict", {}, {}, None),
+    (r"^(?:i predict|my prediction is|prediction|i bet)(?: that)?:? (?P<claim>.+)", "predict", {}, {}, None),
+    (r"^(?P<claim>i(?:'ll| will|'m going to| am going to) .+ by (?:the end of (?:the |this )?(?:day|week|month|year)|today|tonight|tomorrow|next \w+|"
+     r"monday|tuesday|wednesday|thursday|friday|saturday|sunday|\d{1,2}(?:st|nd|rd|th)? (?:of )?[a-z]+|[a-z]+ \d{1,2}(?:st|nd|rd|th)?))$", "predict", {}, {}, None),
+
+    (r"\b(?:show|read|list|what are|what's in)(?: me)? (?:my |the )?(?:rules|rulebook|rule book)\b|^(?:my )?rule ?book$", "list_rules", {}, {}, None),
+    (r"\b(?:remove|delete|drop|cancel) (?:the )?rule (?:number )?(?:about )?(?P<which>.+)", "remove_rule", {}, {}, None),
+    (r"^(?:add (?:a |this )?rule|new rule|make (?:it |this )?a rule|rule)(?: that)?:? (?P<rule>.+)", "add_rule", {}, {"rule": "What's the rule?"}, None),
+    (r"^(?P<rule>(?:never(?! mind\b)|always ask (?:me )?(?:before|first)|don'?t ever) .+)", "add_rule", {}, {}, None),
+    (r"^(?P<rule>don'?t (?:spend|pay|buy) (?:over|more than|above) .+)", "add_rule", {}, {}, None),
+
+    (r"\b(?:how many|list|show|what are)(?: my)? (?:sealed )?(?:time )?capsules\b", "list_capsules", {}, {}, None),
+    # "...future self on 1 january saying happy new year": the condition comes first
+    (r"\b(?:time capsule|(?:message|letter|note) (?:to|for) (?:my )?future self) (?:to open |that opens |opening )?(?P<condition>(?:when|if|once|after|on|in|next) .+?),? (?:saying|that says|which says|and say) (?P<message>.+)$",
+     "seal_capsule", {}, {}, None),
+    (r"\b(?:time capsule|(?:message|letter|note) (?:to|for) (?:my )?future self)\b(?: that says)?:?(?: (?P<message>.+?))?"
+     r"(?: (?:to open |open it |opening |that opens |to be opened |unlock(?:ing)? (?:it )?)?(?P<condition>(?:when|if|once|after) .+|on (?:\d|the \d|[a-z]+day\b|jan|feb|mar|apr|may|jun|jul|aug|sep|oct|nov|dec).*|in \d+ (?:days?|weeks?|months?|years?)|next (?:week|month|year)))?$",
+     "seal_capsule", {}, {"message": "What should the message to your future self say?",
+                          "condition": "When should it open? For example, when I get my first salary, or on 1 January."}, None),
+
+    (r"^(?:remember|note|make a note) (?:about|for) (?P<person>[a-z]+)(?: that|:|,)? (?P<note>.+)", "note_person", {}, {}, None),
+    (r"^(?:what do you know|what do i know|tell me|remind me) about (?P<person>[a-z]+)$", "about_person", {}, {},
+     lambda g: g if __import__("life").known_person(g["person"]) else None),   # only people Zen knows; anything else goes to Claude
+
     # briefing, routines, focus, dark mode
     (r"^(?:good morning|morning briefing|daily briefing|brief me|briefing)$|\bwhat(?:'s| is) my day (?:like|look like)", "daily_briefing", {}, {}, None),
     (r"\b(?:(?:turn|switch) (?P<pre>on|off) )?(?:to )?(?P<mode>dark|light) (?:mode|theme)(?: (?P<state>on|off))?", "dark_mode", {}, {},
@@ -192,6 +229,8 @@ def route(text):
                 args[k.rstrip("2")] = original[m.start(k):m.end(k)].strip()
         if prep:
             args = prep(args)
+            if args is None:  # the prep decided this route doesn't apply after all
+                continue
         args = {**fixed, **args}
         return Command(skill_name, args, {k: q for k, q in ask.items() if k not in args})
     return None

@@ -15,6 +15,7 @@ import array
 import asyncio
 import ctypes
 import hashlib
+import json
 import os
 import queue
 import re
@@ -29,6 +30,44 @@ SAMPLE_RATE = 24000
 CACHE_DIR = os.path.join(os.getenv("ZEN_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
                          "voice_cache")
 CACHE_MAX_CHARS = 90
+PRIVATE = False   # incognito: nothing said is cached on disk
+_index_lock = threading.Lock()
+
+
+def _remember_phrase(key, text):
+    """Keep a list of which cached file says what, so a forgotten memory can be erased from the cache too."""
+    with _index_lock:
+        path = os.path.join(CACHE_DIR, "index.json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                index = json.load(f)
+        except (FileNotFoundError, ValueError):
+            index = {}
+        index[key] = text
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(index, f, ensure_ascii=False)
+
+
+def forget_phrases(text):
+    """Delete every cached phrase that contains `text`. Returns how many were deleted."""
+    needle = str(text).lower()
+    with _index_lock:
+        path = os.path.join(CACHE_DIR, "index.json")
+        try:
+            with open(path, encoding="utf-8") as f:
+                index = json.load(f)
+        except (FileNotFoundError, ValueError):
+            return 0
+        gone = [k for k, said in index.items() if needle in said.lower()]
+        for key in gone:
+            try:
+                os.remove(os.path.join(CACHE_DIR, key + ".mp3"))
+            except OSError:
+                pass
+            del index[key]
+        with open(path, "w", encoding="utf-8") as f:
+            json.dump(index, f, ensure_ascii=False)
+        return len(gone)
 
 
 class Speaker:
@@ -272,10 +311,11 @@ class _AudioJob:
             asyncio.run(self._fetch())
             if not self.data:
                 raise RuntimeError("empty audio")
-            if cache:
+            if cache and not PRIVATE:
                 os.makedirs(CACHE_DIR, exist_ok=True)
                 with open(cache, "wb") as f:
                     f.write(self.data)
+                _remember_phrase(key, self.text)
         except Exception as e:
             self.error = e
         finally:

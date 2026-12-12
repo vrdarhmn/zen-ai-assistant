@@ -522,3 +522,204 @@ class TestMind(TempData):
         self.assertEqual(bridge.sky_of("light rain, 18 degrees"), "rain")
         self.assertEqual(bridge.sky_of("thunderstorm with rain"), "storm")
         self.assertEqual(bridge.sky_of("clear sky"), "clear")
+
+
+class TestLife(TempData):
+    """Life and trust tools: predictions, rulebook, forgetting, incognito, capsules, people, budget, why."""
+
+    def setUp(self):
+        super().setUp()
+        import life
+        import voice
+        self.life = life
+        life._private["on"] = False
+        life._quiet["on"] = False
+        life._pending.update(kind=None, id=None, until=0)
+        life._traces.clear()
+        self._cache = voice.CACHE_DIR
+        voice.CACHE_DIR = os.path.join(self.tmp.name, "voice_cache")
+        voice.PRIVATE = False
+        self._confirm = skills.confirm
+        self.asked = []
+        skills.confirm = lambda q: self.asked.append(q) or False
+        while not skills.announcements.empty():
+            skills.announcements.get()
+
+    def tearDown(self):
+        import voice
+        voice.CACHE_DIR = self._cache
+        voice.PRIVATE = False
+        self.life._private["on"] = False
+        self.life._quiet["on"] = False
+        skills.confirm = self._confirm
+        while not skills.announcements.empty():
+            skills.announcements.get()
+        super().tearDown()
+
+    def say(self, text):
+        command = router.route(text)
+        self.assertIsNotNone(command, text)
+        return router.execute(command)
+
+    def test_dates_in_words(self):
+        import datetime
+        sunday = datetime.date(2026, 12, 13)
+        cases = {"by friday": datetime.date(2026, 12, 18), "tomorrow": datetime.date(2026, 12, 14),
+                 "in 3 days": datetime.date(2026, 12, 16), "in two weeks": datetime.date(2026, 12, 27),
+                 "on 1 january": datetime.date(2027, 1, 1), "december 20th": datetime.date(2026, 12, 20),
+                 "next sunday": datetime.date(2026, 12, 20), "the end of the month": datetime.date(2026, 12, 31),
+                 "2027-03-05": datetime.date(2027, 3, 5)}
+        for text, want in cases.items():
+            with self.subTest(text=text):
+                self.assertEqual(self.life.parse_when(text, today=sunday)[0], want)
+        self.assertIsNone(self.life.parse_when("when I get my first salary", today=sunday)[0])
+        self.assertIsNone(self.life.parse_when("I may be late", today=sunday)[0])
+
+    def test_prediction_ledger_and_calibration(self):
+        self.assertIn("ledger", self.say("I predict I'll finish the report by friday"))
+        self.assertIn("80% confidence", self.say("I'm 80% sure that Ali will win the hackathon"))
+        self.say("my prediction about the report came true")
+        self.say("my prediction about the hackathon was wrong")
+        s = self.life.ledger_status()
+        self.assertEqual((s["resolved"], s["hits"], s["open"]), (2, 1, 0))
+        self.assertEqual(s["score"], 60)   # 100% sure and right (error 0) + 80% sure and wrong (error 0.8)
+        self.assertIn("1 of your 2", self.say("how accurate am i"))
+
+    def test_due_prediction_is_asked_and_answered(self):
+        import datetime
+        skills._save_json("predictions.json", [{"id": 1, "claim": "I'll finish the essay", "made": "2026-01-01",
+                                                "due": "2026-01-02", "confidence": None, "outcome": None}])
+        self.life.tick()
+        self.assertIn("Did it come true", skills.announcements.get_nowait())
+        self.assertIsNone(self.life.answer_pending("what's the weather"))   # not an answer: leave it
+        self.assertIn("came true", self.life.answer_pending("yes"))
+        self.assertTrue(skills._load_json("predictions.json", [])[0]["outcome"])
+        self.assertIsNone(self.life.answer_pending("yes"))   # only once
+        self.life.tick()   # asked already today: no repeat
+        self.assertTrue(skills.announcements.empty() or "Did it" not in skills.announcements.get_nowait())
+        del datetime
+
+    def test_rulebook(self):
+        self.say("never send whatsapp messages to my boss without asking")
+        self.say("never shut down the computer")
+        self.say("don't spend over 1000 rupees")
+        self.assertEqual([r["kind"] for r in self.life.rule_list()], ["ask", "never", "limit"])
+        # asking rule: Zen asks, and the "no" stops it
+        self.assertIn("left it", skills.run("send_whatsapp", {"to": "boss", "message": "hi"}))
+        self.assertIn("never send whatsapp messages to my boss", self.asked[-1])
+        # the rule is about the boss, so messaging Ali is not affected by it (send_whatsapp still confirms itself)
+        self.assertIsNone(self.life.check_rules("send_whatsapp", {"to": "ali", "message": "hi"}))
+        self.assertIn("rulebook says", skills.run("power_action", {"action": "shutdown"}))
+        self.assertIsNone(self.life.check_rules("open_app", {"name": "notepad"}))
+        self.assertIsNone(self.life.check_rules("get_time_and_date", {}))
+        self.assertIn("2 rules", self.say("delete rule 3") and self.say("show my rules"))
+
+    def test_rules_apply_to_claude_tools_too(self):
+        import brain
+        self.say("never close apps")
+        # a made-up app name, so even a failing test can't close anything real
+        call = type("Call", (), {"name": "close_app", "input": {"name": "zz-not-a-real-app"}})()
+        self.assertIn("rulebook", brain._run_tools([call], None)[0])
+        self.assertIn("rulebook", skills.run("power_action", {"action": "shutdown"}) if self.say("never shut down the computer") else "")
+
+    def test_forget_that_really_deletes(self):
+        import voice
+        self.say("remember that my favourite food is biryani")
+        os.makedirs(voice.CACHE_DIR)
+        for key, said in (("a1", "I remember: my favourite food is biryani."), ("b2", "Good morning")):
+            with open(os.path.join(voice.CACHE_DIR, key + ".mp3"), "wb") as f:
+                f.write(b"x")
+            voice._remember_phrase(key, said)
+        sent = []
+        skills.frontend["send"] = lambda kind, data=None, **extra: sent.append((kind, data))
+        try:
+            self.assertIn("forgotten 1", self.say("forget that"))
+        finally:
+            skills.frontend["send"] = None
+        self.assertEqual(skills._load_json("memory.json", []), [])
+        self.assertIn(("memory_forgotten", ["m0"]), sent)
+        self.assertEqual(sorted(os.listdir(voice.CACHE_DIR)), ["b2.mp3", "index.json"])  # the spoken copy is gone too
+
+    def test_incognito_keeps_nothing(self):
+        import voice
+        self.say("go incognito")
+        self.assertTrue(voice.PRIVATE)
+        self.assertIn("incognito", self.say("remember that my secret is cats"))
+        self.assertIn("incognito", self.say("take a note that buy a gift"))
+        self.assertIn("incognito", self.say("I predict it will rain tomorrow"))
+        self.assertEqual(self.life.after_user_said("anything at all"), [])
+        self.say("leave incognito")
+        self.assertFalse(voice.PRIVATE)
+        self.assertEqual(skills._load_json("memory.json", []), [])
+        self.assertEqual(skills._load_json("predictions.json", []), [])
+
+    def test_time_capsules(self):
+        self.assertIn("sealed", self.say("time capsule: keep going you are doing great when I get my first salary"))
+        self.assertIn("sealed", self.say("leave a message for my future self on 1 january saying happy new year"))
+        self.assertIn("sealed", self.say("time capsule be kind to yourself if I mention quitting again"))
+        capsules = skills._load_json("capsules.json", [])
+        self.assertEqual([c["message"] for c in capsules], ["keep going you are doing great", "happy new year", "be kind to yourself"])
+        self.assertIsNotNone(capsules[1]["date"])
+        self.assertIn("3 sealed", self.say("how many time capsules"))
+        self.assertEqual(self.life.after_user_said("what's the weather"), [])
+        self.assertEqual(self.life.after_user_said("I got my first salary today"),
+                         ["A time capsule just opened. You wrote this today, for 'when I get my first salary': keep going you are doing great"])
+        self.assertEqual(len(self.life.after_user_said("I'm thinking about quitting my job")), 1)
+        self.assertEqual(self.life.after_user_said("I got my first salary today"), [])  # already open
+        capsules = skills._load_json("capsules.json", [])
+        capsules[1]["date"] = "2026-01-01"   # pretend the day has come
+        skills._save_json("capsules.json", capsules)
+        self.life.tick()
+        self.assertIn("happy new year", skills.announcements.get_nowait())
+
+    def test_people_memory(self):
+        self.say("remember that Ali's sister was in hospital")
+        self.say("remember about sara that she just started a new job")
+        self.assertIn("hospital", self.say("what do you know about ali"))
+        self.assertIsNone(router.route("what do you know about quantum"))   # not a person Zen knows: Claude answers
+        nudge = self.life.after_user_said("I'm meeting Ali for lunch")
+        self.assertEqual(len(nudge), 1)
+        self.assertIn("ask Ali", nudge[0])
+        self.assertEqual(self.life.after_user_said("Ali says hi"), [])   # not again so soon
+        self.assertIn("new job", self.life.after_user_said("Sara called")[0])
+
+    def test_interrupt_budget(self):
+        self.say("interrupt me at most 2 times a day")
+        self.assertTrue(self.life.interrupt("one"))
+        self.assertTrue(self.life.interrupt("two"))
+        self.assertFalse(self.life.interrupt("three"))       # over budget: held back
+        self.assertTrue(self.life.interrupt("your alarm", urgent=True))   # things you asked for always come through
+        self.say("start quiet mode")
+        self.assertFalse(self.life.interrupt("four"))
+        self.say("quiet mode off")
+        missed = self.say("what did i miss")
+        self.assertIn("held back 2", missed)
+        self.assertIn("three", missed)
+        self.assertIn("all caught up", self.say("what did i miss"))
+
+    def test_why_did_you_say_that(self):
+        self.say("remember that my exam is on friday")
+        self.life.trace_begin("what do you remember about my exam", "instant")
+        self.say("what do you remember about my exam")
+        self.life.trace_reply("I remember: my exam is on friday.")
+        self.life.trace_begin("why did you say that", "instant")
+        why = self.say("why did you say that")
+        self.assertIn("built-in skills", why)
+        self.assertIn("recall", why)
+        self.assertIn("my exam is on friday", why)
+
+    def test_anniversaries(self):
+        import datetime
+        today = datetime.date(2026, 12, 13)
+        skills._save_json("memory.json", [{"fact": "my startup idea is a study app", "saved": "2026-09-13"},
+                                          {"fact": "something else", "saved": "2026-09-14"}])
+        skills._save_json("life.json", {"first_seen": "2026-09-04"})
+        found = self.life.anniversaries(today)
+        self.assertIn("It's been 100 days since we started working together.", found)
+        self.assertIn("Three months ago today, you told me that my startup idea is a study app.", found)
+        self.assertEqual(len(found), 2)
+
+    def test_work_mode_is_a_routine(self):
+        steps = [s[0] for s in skills._routines()["work"]]
+        self.assertEqual(steps, ["play_on_youtube", "quiet_mode", "start_focus"])
+        self.assertEqual(router.route("start work mode").args, {"name": "work"})

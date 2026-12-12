@@ -49,6 +49,7 @@ import subprocess
 import threading
 import time
 
+import life
 import mind
 import skills
 
@@ -58,7 +59,7 @@ HERE = os.path.dirname(os.path.abspath(__file__))
 UNITY_APP = os.getenv("ZEN_UNITY_APP", os.path.join(HERE, "unity", "Build", "Zen.exe"))
 LISTEN = "\x00listen"   # same as zen.LISTEN: tells Zen to listen without the wake word
 KEEP = ("state", "stats", "tasks", "reminders", "weather", "procs", "focus", "skills",
-        "memories", "garden", "emotion")  # replayed on connect
+        "memories", "garden", "emotion", "life")  # replayed on connect
 
 
 class Bridge:
@@ -81,7 +82,7 @@ class Bridge:
         with self.lock:
             if kind in KEEP:
                 self.last[kind] = line
-            elif kind in ("you", "zen", "tool"):
+            elif kind in ("you", "zen", "tool") and not life.private():  # nothing from incognito is kept
                 self.history.append(json.dumps({**msg, "replay": True}, ensure_ascii=False, default=str).encode("utf-8") + b"\n")
             for c in list(self.clients):
                 try:
@@ -218,6 +219,7 @@ class Bridge:
             try:
                 self._send_panels()
                 self.send("garden", skills.garden_status())
+                self.send("life", life.status())  # rulebook, interrupt budget, ledger, capsules, incognito
                 stamp = tuple(_mtime(skills._data_path(f)) for f in ("memory.json", "notes.txt"))
                 if stamp != seen:  # memories changed: redraw the palace
                     seen = stamp

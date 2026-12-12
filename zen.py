@@ -29,6 +29,7 @@ try:
 except ImportError:
     pass  # python-dotenv is optional; environment variables also work
 
+import life
 import router
 import skills
 from voice import SentenceSplitter, Speaker
@@ -90,6 +91,7 @@ class Zen:
         """Queue `text` to be spoken (returns immediately)."""
         text = str(text)
         print(f"Zen: {text}")
+        life.trace_reply(text)
         self.emit("zen", text)
         if self.voice:
             self.voice.say(text)
@@ -236,7 +238,14 @@ class Zen:
             self.say("Okay, I've started a fresh conversation.")
             return True
 
+        pending = life.answer_pending(text)   # "yes" / "no" to a question Zen asked on its own
+        if pending:
+            life.trace_begin(query, "instant")
+            self.say(pending)
+            return True
+
         command = router.route(query)
+        life.trace_begin(query, "claude" if command is None else "instant")
         if command is None:
             self.think(query)
             return True
@@ -282,6 +291,7 @@ class Zen:
         self._brain_thread = threading.Thread(target=_load_brain, daemon=True)
         self._brain_thread.start()
         missed = skills.restore_reminders()
+        life.start()  # time capsules, prediction check-ins, anniversaries
         if missed:
             print(f"({missed} reminder(s) went off while Zen was closed)")
         self.greet()
@@ -294,6 +304,10 @@ class Zen:
             try:
                 if not self.handle(query):
                     break
+                for line in life.after_user_said(query):  # capsules that open, people to ask about
+                    if line.startswith("A time capsule"):
+                        self.emit("notify", line)
+                    self.say(line)
             except Exception as e:  # keep Zen alive whatever happens
                 import traceback
                 traceback.print_exc()

@@ -110,7 +110,9 @@ def _run_tools(calls, on_tool):
     for call in calls:
         if on_tool:
             on_tool(call.name, call.input)
-    needs_user = any(skills.SKILLS.get(c.name) and skills.SKILLS[c.name].confirm for c in calls)
+    import life
+    needs_user = any((skills.SKILLS.get(c.name) and skills.SKILLS[c.name].confirm)
+                     or life.check_rules(c.name, c.input if isinstance(c.input, dict) else {}) for c in calls)
     if len(calls) == 1 or needs_user:  # confirmations talk to the user one at a time
         return [run_one(c) for c in calls]
     with ThreadPoolExecutor(max_workers=len(calls)) as pool:
