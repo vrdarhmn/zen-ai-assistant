@@ -77,6 +77,7 @@ class Bridge:
                     c.sendall(line)
                 except OSError:
                     self.clients.remove(c)
+                    c.close()
 
     def ui(self, kind, data):
         """Zen's HUD callback."""
@@ -109,6 +110,7 @@ class Bridge:
         with self.lock:
             if conn in self.clients:
                 self.clients.remove(conn)
+        conn.close()
 
     def handle(self, line):
         try:

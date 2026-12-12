@@ -126,6 +126,10 @@ class TestRouter(unittest.TestCase):
         ("turn off dark mode", "dark_mode", {"on": False}),
         ("light mode", "dark_mode", {"on": False}),
         ("start a focus session", "start_focus", {}),
+        ("start a focus session for 25 minutes on Physics", "start_focus", {"minutes": "25", "task": "Physics"}),
+        ("start a study session on maths homework for 40 minutes", "start_focus", {"minutes": "40", "task": "maths homework"}),
+        ("start a focus session for 30 minutes", "start_focus", {"minutes": "30"}),
+        ("start a focus session now", "start_focus", {}),
         ("focus for 45 minutes", "start_focus", {"minutes": "45"}),
         ("stop the focus session", "stop_focus", {}),
         ("how long did i study today", "focus_stats", {"period": "today"}),
@@ -354,12 +358,18 @@ class TestBridge(unittest.TestCase):
         self.assertEqual((msg["type"], msg["data"]), ("zen", "Hello"))
         self.assertRegex(msg["at"], r"^\d\d:\d\d$")
         # a screen that connects later gets the conversation so far, marked as a replay
-        late = socket.create_connection(("127.0.0.1", b.port), timeout=3).makefile("rb")
+        late_sock = socket.create_connection(("127.0.0.1", b.port), timeout=3)
+        late = late_sock.makefile("rb")
         replay = json.loads(late.readline())
         self.assertEqual((replay["data"], replay["replay"]), ("Hello", True))
+        late.close()
+        late_sock.close()
         c.sendall(b'{"type": "command", "text": " study mode "}\nnot json\n')
         self.assertEqual(b.inbox.get(timeout=3), "study mode")
+        f.close()
         c.close()
+        for conn in list(b.clients):
+            conn.close()
         b.server.close()
 
 

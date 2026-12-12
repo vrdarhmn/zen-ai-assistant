@@ -40,6 +40,9 @@ ROUTES = [
     (r"^(?:good morning|morning briefing|daily briefing|brief me|briefing)$|\bwhat(?:'s| is) my day (?:like|look like)", "daily_briefing", {}, {}, None),
     (r"\b(?:(?:turn|switch) (?P<pre>on|off) )?(?:to )?(?P<mode>dark|light) (?:mode|theme)(?: (?P<state>on|off))?", "dark_mode", {}, {},
      lambda g: {"on": (g["mode"].lower() == "dark") != ("off" in ((g.get("pre") or "").lower(), (g.get("state") or "").lower()))}),
+    # "start a focus session [on physics] [for 25 minutes] [on physics]"
+    (r"\b(?:start|begin) (?:a |the )?(?:focus|pomodoro|study) (?:session|timer)(?: (?:on|for) (?P<task>(?!\d)[a-z][\w ]*?))?"
+     r"(?: for (?P<minutes>\d+) minutes?)?(?: (?:on|for) (?P<task2>(?!\d)[a-z][\w ]*))?$", "start_focus", {}, {}, None),
     (r"\b(?:start|begin) (?:a |the )?(?:focus|pomodoro|study) (?:session|timer)(?: for (?P<minutes>\d+) minutes?)?|\bpomodoro\b", "start_focus", {}, {}, None),
     (r"\bfocus for (?P<minutes>\d+) minutes?", "start_focus", {}, {}, None),
     (r"\b(?:stop|end|cancel) (?:the |my )?(?:focus|pomodoro|study) (?:session|timer)", "stop_focus", {}, {}, None),
