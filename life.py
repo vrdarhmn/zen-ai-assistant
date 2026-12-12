@@ -4,7 +4,7 @@
   came true and keeps a calibration score (how often you're right, and whether you're over-
   or under-confident).
 * Rulebook: plain-word rules ("never message my boss without asking") that Zen checks before
-  every single action, whether a command or a tool Claude chose.
+  every single action, whether a command or a tool the AI chose.
 * Forget ritual: "forget that" really deletes the memory (and spoken copies of it); the star
   dissolves in the memory palace.
 * Incognito: while it's on, nothing is saved and the conversation is dropped afterwards.
@@ -553,9 +553,9 @@ def why_did_you_say_that():
     texts = {m["id"]: m["text"] for m in mind.memories()}
     parts = [f"You asked: {previous['query']}."]
     if previous["route"] == "instant":
-        parts.append("I matched it to one of my built-in skills instantly, without asking Claude.")
+        parts.append("I matched it to one of my built-in skills instantly, without asking my AI brain.")
     else:
-        parts.append("I sent it to Claude, my reasoning brain.")
+        parts.append("I sent it to Gemini, my reasoning brain.")
     if previous["tools"]:
         parts.append("I used " + ", ".join(t.replace("_", " ") for t in previous["tools"]) + ".")
     used = [texts[i] for i in previous["memories"] if i in texts]
@@ -564,7 +564,7 @@ def why_did_you_say_that():
     if previous["rules"]:
         parts.append("Your rulebook was checked: " + "; ".join(previous["rules"]) + ".")
     if not previous["tools"] and not used and previous["route"] != "instant":
-        parts.append("No tools or memories were involved, it came from Claude's own knowledge.")
+        parts.append("No tools or memories were involved, it came from Gemini's own knowledge.")
     publish("why", {"query": previous["query"], "route": previous["route"], "tools": previous["tools"],
                     "memories": [{"id": i, "text": texts.get(i, "")} for i in previous["memories"]],
                     "rules": previous["rules"], "reply": " ".join(previous["reply"])[:240]})

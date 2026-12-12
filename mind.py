@@ -1,6 +1,6 @@
 """Zen's inner life, made visible: emotions, a 3D memory map, and what each tool "is".
 
-Everything here runs on the laptop, instantly and for free (no Claude calls):
+Everything here runs on the laptop, instantly and for free (no AI calls):
 
 * emotion(text)   -> how a reply feels: valence (-1 sad .. 1 happy), arousal
                      (0 calm .. 1 excited) and confidence (0 unsure .. 1 sure).

@@ -1,5 +1,4 @@
 # Core
-anthropic          # Claude, Zen's brain
 python-dotenv      # reads your .env file
 SpeechRecognition  # understands your voice
 pyaudio            # microphone access

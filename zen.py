@@ -1,4 +1,4 @@
-"""Zen: a Python voice assistant for Windows, with Claude as its brain.
+"""Zen: a Python voice assistant for Windows, with Google Gemini (free tier) as its brain.
 
     python zen.py              desktop HUD with voice ("Hey Zen")
     python zen.py --console    in the terminal, no window
@@ -11,7 +11,7 @@ follow-up without the wake word. Say "Hey Zen" while it's talking (or press
 any key in the terminal) to interrupt it.
 
 Common commands are matched instantly by router.py (free, works offline).
-Everything else goes to Claude (brain.py), which can use all of Zen's skills.
+Everything else goes to Gemini (brain.py), which can use all of Zen's skills.
 """
 
 import argparse
@@ -48,8 +48,10 @@ def _load_brain():
         import brain as b
         b.warm_up()
         brain = b
-    except ModuleNotFoundError:  # the anthropic package isn't installed
-        pass
+    except Exception as e:  # no internet at start-up: the brain still loads, and retries on the first question
+        print(f"[Zen] brain warm-up: {e}")
+        import brain as b
+        brain = b
 
 
 def _chime():
@@ -245,7 +247,7 @@ class Zen:
             return True
 
         command = router.route(query)
-        life.trace_begin(query, "claude" if command is None else "instant")
+        life.trace_begin(query, "brain" if command is None else "instant")
         if command is None:
             self.think(query)
             return True
@@ -262,12 +264,12 @@ class Zen:
         return True
 
     def think(self, query):
-        """Ask Claude, speaking each sentence the moment it arrives."""
+        """Ask Gemini, speaking each sentence the moment it arrives."""
         self.emit("state", "thinking")
         if brain is None and self._brain_thread:
             self._brain_thread.join()
         if brain is None:
-            self.say("My brain isn't installed yet. Please run pip install anthropic.")
+            self.say("My brain couldn't start. Please restart me.")
             return
         splitter, spoke = SentenceSplitter(), [False]
 
@@ -278,7 +280,7 @@ class Zen:
 
         def on_tool(name, args):
             speak_sentences(splitter.flush())  # finish anything said before the tool call
-            print(f"  [Claude is using {name} {args or ''}]")
+            print(f"  [Gemini is using {name} {args or ''}]")
             self.emit("tool", name)
             self.emit("state", "thinking")
 

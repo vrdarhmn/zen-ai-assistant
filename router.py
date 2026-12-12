@@ -1,7 +1,7 @@
-"""Match spoken commands to skills without calling Claude (instant and free).
+"""Match spoken commands to skills without calling the AI brain (instant and free).
 
 route("weather in lahore") -> Command(skill="weather", args={"city": "lahore"}, ask={})
-Anything that doesn't match goes to Claude, which can still use every skill.
+Anything that doesn't match goes to Gemini, which can still use every skill.
 """
 
 import re
@@ -74,7 +74,7 @@ ROUTES = [
 
     (r"^(?:remember|note|make a note) (?:about|for) (?P<person>[a-z]+)(?: that|:|,)? (?P<note>.+)", "note_person", {}, {}, None),
     (r"^(?:what do you know|what do i know|tell me|remind me) about (?P<person>[a-z]+)$", "about_person", {}, {},
-     lambda g: g if __import__("life").known_person(g["person"]) else None),   # only people Zen knows; anything else goes to Claude
+     lambda g: g if __import__("life").known_person(g["person"]) else None),   # only people Zen knows; anything else goes to Gemini
 
     # briefing, routines, focus, dark mode
     (r"^(?:good morning|morning briefing|daily briefing|brief me|briefing)$|\bwhat(?:'s| is) my day (?:like|look like)", "daily_briefing", {}, {}, None),
@@ -212,7 +212,7 @@ def normalize(text):
 
 
 def route(text):
-    """Return a Command for `text`, or None if Claude should handle it.
+    """Return a Command for `text`, or None if Gemini should handle it.
 
     Patterns match the lowercase text; arguments keep the user's own capitals ("finish AI assignment").
     """

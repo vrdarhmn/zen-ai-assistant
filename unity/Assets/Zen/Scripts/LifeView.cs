@@ -261,7 +261,7 @@ namespace Zen
             var nodes = new List<(string title, string body, Color color)>
             {
                 ("YOU ASKED", "“" + Trim(d.Str("query"), 70) + "”", ZenStyle.Teal),
-                ("ROUTE", route == "instant" ? "Built-in skill\nmatched instantly\n(free, offline)" : "Claude\nreasoned it out", route == "instant" ? ZenStyle.Green : ZenStyle.Amber),
+                ("ROUTE", route == "instant" ? "Built-in skill\nmatched instantly\n(free, offline)" : "Gemini\nreasoned it out", route == "instant" ? ZenStyle.Green : ZenStyle.Amber),
                 ("TOOLS", Join(d, "tools", s => s.Replace('_', ' '), "none"), ZenStyle.Cyan),
                 ("MEMORIES", Join(d, "memories", s => s, "none", "text"), ZenStyle.Teal),
                 ("RULES", Join(d, "rules", s => s, "none checked"), ZenStyle.Amber),
