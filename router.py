@@ -36,6 +36,17 @@ ROUTES = [
     (r"\b(?:what can you do|what are your (?:skills|features)|help me|^help)$", "capabilities", {}, {}, None),
     (r"^(?:what(?:'s| is) the )?(?:current )?time(?: is it)?(?: now)?$|^what time is it|\bwhat(?:'s| is) (?:the |today'?s )?(?:date|day)\b|\bwhat day is (?:it|today)", "get_time_and_date", {}, {}, None),
 
+    # places (places.py): what's nearby, directions, traffic, maps
+    (r"^(?:please )?show (?:me )?(?:it|that|the (?:route|way|directions)(?: to (?P<destination>.+?))?|(?:the )?(?:way|route|directions) to (?P<destination2>.+?)|(?P<destination3>.+?)) on (?:the |a )?map$",
+     "show_on_map", {}, {}, lambda g: {"destination": g.get("destination") or g.get("destination3") or "it"}),
+    (r"\b(?:how(?:'s| is) (?:the )?traffic|traffic|is there (?:any )?traffic) (?:to|on the way to|towards|for) (?P<destination>.+)$", "traffic", {}, {}, None),
+    (r"\b(?:(?:give me |get |show me )?(?:the )?(?:(?:shortest|fastest|quickest) (?:way|path|route)|(?:best )?(?:directions|route)) to|navigate to|take me to|how (?:do|can|should) (?:i|we) get to|how (?:far|long) (?:is it )?(?:to|is))"
+     r" (?P<destination>.+?)(?: by (?P<mode>car|walking|foot|bike|bicycle|cycling)| on (?P<mode2>foot))?\??$", "directions", {}, {},
+     lambda g: {**g, "mode": {"car": "driving", "foot": "walking", "bike": "cycling", "bicycle": "cycling"}.get(g.get("mode", ""), g.get("mode", "driving"))}),
+    (r"^(?:(?:please )?(?:find|show|list|search for|look for|get|recommend|suggest|any|are there|is there|what are|tell me)(?: me)?(?: some| any| a| an| the| good)? )?"
+     r"(?P<category>(?:[a-z']+ ?){0,4}?) ?(?:near me|nearby|around me|around here|close by|near here|in my area|close to me)\??$", "nearby_places", {}, {},
+     lambda g: {"category": g.get("category") or "everything"}),
+    (r"^(?:where(?:'s| is) the |find (?:me )?the |take me to the )?(?:nearest|closest) (?P<category>[a-z' ]{3,30})\??$", "nearby_places", {"count": 3}, {}, None),
     # eye contact (eyes.py): the particle entity follows your head through the webcam
     (r"\b(?:turn off|stop|end|disable) (?:the )?eye contact\b|\beye contact off\b|\bstop (?:looking|staring) at me\b", "eye_contact", {"on": False}, {}, None),
     (r"\b(?:turn on|start|enable) (?:the )?eye contact\b|^eye contact(?: on)?$|\blook at me\b|\bfollow me with your eyes\b", "eye_contact", {"on": True}, {}, None),

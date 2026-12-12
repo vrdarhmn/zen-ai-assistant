@@ -987,3 +987,71 @@ class TestWebSearch(unittest.TestCase):
         self.assertEqual(opened, ["https://lite.duckduckgo.com/lite/"])
         self.assertIn("2026 FIFA World Cup final: Spain beat Argentina 1-0 after extra time.", out)
         self.assertIn("More text & more.", out)
+
+
+class TestPlaces(unittest.TestCase):
+    """No internet: the map services are replaced with fakes."""
+
+    def setUp(self):
+        import places
+        self.places = places
+        self.saved = (places.position, places._overpass, places._osrm, places._nominatim, list(places._last_places))
+        places.position = lambda fresh=False: (24.8700, 67.0600, 100.0, "windows")
+        places._nominatim = lambda *a, **k: []   # never the real address service in tests
+        places._last_places.clear()
+
+    def tearDown(self):
+        p = self.places
+        p.position, p._overpass, p._osrm, p._nominatim, last = self.saved
+        p._last_places[:] = last
+
+    def test_categories(self):
+        c = self.places.category_of
+        self.assertEqual(c("food"), "food")
+        self.assertEqual(c("restaurants"), "restaurant")
+        self.assertEqual(c("is there a hospital"), "hospital")
+        self.assertEqual(c("places"), "everything")
+        self.assertEqual(c("universities"), "university")
+        self.assertEqual(c("petrol pump"), "petrol")
+        self.assertIsNone(c("zz unknown thing"))
+
+    def test_nearby_lists_nearest_first(self):
+        far = {"lat": 24.8800, "lon": 67.0600, "tags": {"name": "Far Pizza", "amenity": "restaurant", "cuisine": "pizza"}}
+        near = {"lat": 24.8710, "lon": 67.0600, "tags": {"name": "Near Biryani", "amenity": "restaurant", "cuisine": "biryani"}}
+        unnamed = {"lat": 24.8701, "lon": 67.0600, "tags": {"amenity": "restaurant"}}
+        self.places._overpass = lambda *a, **k: [far, near, unnamed]
+        out = skills.run("nearby_places", {"category": "food"})
+        self.assertLess(out.index("Near Biryani"), out.index("Far Pizza"))
+        self.assertIn("110 metres", out)
+        self.assertIn("1.1 kilometres", out)
+        self.assertIn("pizza places", skills.run("nearby_places", {"category": "pizza places"}))
+        self.assertNotIn("Biryani", skills.run("nearby_places", {"category": "pizza places"}))
+
+    def test_directions_to_a_listed_place(self):
+        self.assertIn("Ask me what's nearby first", skills.run("directions", {"destination": "number 1"}))
+        self.places._overpass = lambda *a, **k: [{"lat": 24.8710, "lon": 67.0600, "tags": {"name": "Cafe One", "amenity": "cafe"}}]
+        skills.run("nearby_places", {"category": "cafe"})
+        route = {"distance": 1500, "duration": 300, "legs": [{"steps": [
+            {"maneuver": {"type": "depart"}, "name": "A Road"},
+            {"maneuver": {"type": "turn", "modifier": "left"}, "name": "Tipu Sultan Road"},
+            {"maneuver": {"type": "turn", "modifier": "right"}, "name": "سروس روڈ"}]}]}
+        self.places._osrm = lambda mode, a, b: [route]
+        old = os.environ.pop("TOMTOM_API_KEY", None)
+        try:
+            out = skills.run("directions", {"destination": "number 1", "mode": "walking"})
+        finally:
+            if old is not None:
+                os.environ["TOMTOM_API_KEY"] = old
+        self.assertIn("Cafe One is 1.5 kilometres away", out)
+        self.assertIn("5 minutes on foot", out)
+        self.assertIn("turn left onto Tipu Sultan Road, then turn right onto the next road", out)
+
+    def test_routes(self):
+        cases = [("food near me", "nearby_places"), ("nearest pharmacy", "nearby_places"),
+                 ("directions to Frere Hall", "directions"), ("take me to the nearest atm", "directions"),
+                 ("traffic to Saddar", "traffic"), ("show it on the map", "show_on_map")]
+        for text, skill_name in cases:
+            with self.subTest(text=text):
+                self.assertEqual(router.route(text).skill, skill_name)
+        self.assertEqual(router.route("how do I get to Frere Hall on foot").args["mode"], "walking")
+        self.assertIsNone(router.route("what is the best way to learn python"))

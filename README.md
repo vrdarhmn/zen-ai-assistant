@@ -1,6 +1,6 @@
 # Z.E.N. (Zero-Effort Navigator)
 
-**Zen** is a hands-free AI assistant for Windows, with **Google Gemini** (free tier) as its brain. It has **92 skills**, an animated desktop HUD, a natural voice and a **"Hey Zen"** wake word. It runs your PC, **sees your screen and webcam**, fetches live information, and keeps your tasks, notes, routines and memories. For anything else, Gemini answers, and it can use every one of those skills itself.
+**Zen** is a hands-free AI assistant for Windows, with **Google Gemini** (free tier) as its brain. It has **96 skills**, an animated desktop HUD, a natural voice and a **"Hey Zen"** wake word. It runs your PC, **sees your screen and webcam**, fetches live information, and keeps your tasks, notes, routines and memories. For anything else, Gemini answers, and it can use every one of those skills itself.
 
 > "Hey Zen, what's this error on my screen?" · "Good morning" · "Study mode" · "Remind me to drink water in 20 minutes" · "Is it a good day for a walk?" (Gemini checks the weather, then answers)
 
@@ -8,7 +8,7 @@ Created by **Warda Rehman**.
 
 ## What makes it different
 - **It sees.** Gemini can look at your screen ("explain this error", "summarise this page") or through the webcam ("what am I holding?").
-- **It acts.** Gemini can call any of the 92 skills (and search the web quietly, without opening anything) to get things done, not just talk about them.
+- **It acts.** Gemini can call any of the 96 skills (and search the web quietly, without opening anything) to get things done, not just talk about them.
 - **It's fast.** Common commands are matched instantly and for free. Gemini's answers are spoken sentence by sentence as they stream in, and phrases Zen has said before play instantly from a cache.
 - **It's hands-free.** Say "Hey Zen", then ask follow-ups without the wake word. The wake word runs offline, and saying "Zen" also interrupts it.
 - **It remembers.** Long-term memories, reminders and alarms that survive restarts, focus-time tracking, and routines you create just by asking.
@@ -75,6 +75,15 @@ Say "bye" to stop, "stop" to cut Zen off. To see every skill: `python skills.py`
 
 Optional settings for `.env`: `ZEN_VOICE_NAME` (any edge-tts voice, default `en-GB-RyanNeural`), `ZEN_VOICE_RATE` (-10 to 10), `ZEN_NEURAL_VOICE=off` (use the Windows voice), `ZEN_WAKE_THRESHOLD` (custom wake-word models only: 0 to 1, default 0.5; lower is more sensitive), `ZEN_SPOTTER_MODEL` (folder of a different Vosk model), `ZEN_LANGUAGE` (speech recognition language, default `en-IN`).
 
+## Places, routes and traffic
+All free, in `places.py`:
+- **"Where am I?"** Your street and area from Windows location (usually within about 100 metres), or your city from the internet connection if Windows location is off.
+- **"Food near me"**, "pizza places near me", "hotels nearby", "nearest pharmacy", "universities nearby", or **"what's near me"** for the nearest of each kind (food, cafe, shops, groceries, hotel, university, hospital, pharmacy, ATM, petrol, mosque, park). Data from OpenStreetMap, with a backup source when its places servers are busy.
+- **"Directions to Frere Hall"**, "how do I get to Karachi University by bike", "shortest route to number 2 on foot": the shortest route, how long it takes, the fastest alternative and the first turns.
+- **"Traffic to Saddar"**: live travel time and traffic delay with a free [TomTom](https://developer.tomtom.com) key (`TOMTOM_API_KEY` in `.env`). **"Show it on the map"** opens Google Maps with the route and live traffic.
+
+Your position is only sent to these map services when you ask a location question; Zen doesn't track you in the background.
+
 ## Life and trust tools
 All offline and free (`life.py`):
 - **Prediction ledger.** "I predict I'll finish the report by Friday" or "I'm 80% sure that Ali will win". On the day, Zen asks whether it came true (just say yes or no) and keeps a calibration score that shows if you tend to be over- or under-confident.
@@ -123,7 +132,7 @@ Other options:
 ```bash
 python -m unittest discover tests -v
 ```
-70 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, eye contact (with a fake camera; the real webcam is never opened), and Gemini's tool loop (using a fake Gemini, so no internet or quota is used).
+74 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, eye contact (with a fake camera; the real webcam is never opened), and Gemini's tool loop (using a fake Gemini, so no internet or quota is used).
 
 ## Project structure
 | File | Purpose |
@@ -135,9 +144,10 @@ python -m unittest discover tests -v
 | `voice.py` | Neural voice with streaming, parallel synthesis and a phrase cache |
 | `listener.py` | Always-open microphone, wake word, speech to text |
 | `router.py` | Matches spoken commands to skills instantly |
-| `skills.py` | All 92 skills, also offered to Gemini as tools |
+| `skills.py` | All 96 skills, also offered to Gemini as tools |
 | `life.py` | Life and trust tools: predictions, rulebook, forgetting, incognito, time capsules, people, anniversaries, interrupt budget |
 | `eyes.py` | Eye contact: the webcam and MediaPipe find your head so the avatar looks at you (only when you turn it on) |
+| `places.py` | Exact location, nearby places, shortest routes, live traffic, maps |
 | `mind.py` | Free, offline "thinking" for the frontend: the mood of a reply, the 3D memory map, related memories |
 | `brain.py` | Gemini: streaming answers, tool use, vision, backup models when the free per-minute limit is reached, friendly errors (no extra package needed) |
 | `tests/` | Offline tests |

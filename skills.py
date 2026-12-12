@@ -785,14 +785,6 @@ def news(topic="", count=5):
     return intro + ". " + " ".join(f"{i}. {t}." for i, t in enumerate(titles, 1))
 
 
-@skill("Find the user's approximate location (city and country) from their internet connection.")
-def my_location():
-    city, country, _ = _location()
-    if not city and not country:
-        return "I couldn't work out where we are."
-    return f"I think we're in {city}, {country}." if city else f"I think we're in {country}."
-
-
 def _internet_ok():
     try:
         socket.create_connection(("1.1.1.1", 53), timeout=3).close()
@@ -1773,6 +1765,7 @@ def capabilities():
 
 import life  # noqa: E402  registers the life and trust skills (predictions, rulebook, capsules...)
 import eyes  # noqa: E402  registers eye contact (the particle entity looks at you via the webcam)
+import places  # noqa: E402  exact location, nearby places, routes and traffic
 
 if __name__ == "__main__":
     print(f"{len(SKILLS)} skills:")
