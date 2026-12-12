@@ -1,0 +1,13 @@
+# Unity regenerates these
+/[Ll]ibrary/
+/[Tt]emp/
+/[Oo]bj/
+/[Ll]ogs/
+/[Uu]ser[Ss]ettings/
+/[Bb]uild/
+/[Bb]uilds/
+*.csproj
+*.sln
+*.slnx
+.vs/
+.vscode/
