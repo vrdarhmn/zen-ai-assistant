@@ -10,6 +10,7 @@ or set ANTHROPIC_API_KEY in your .env file.
 """
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 
 import anthropic
 
@@ -50,11 +51,23 @@ def _get_client():
     return _client
 
 
+def warm_up():
+    """Do the slow one-time set-up (client, tool list) before the first question."""
+    _get_client()
+    _tools()
+
+
+_tool_cache = None
+
+
 def _tools():
-    tools = skills.tool_definitions()
-    if WEB_SEARCH:
-        tools.append({"type": "web_search_20260209", "name": "web_search", "max_uses": 3})
-    return tools
+    global _tool_cache
+    if _tool_cache is None:  # built once, so the request prefix stays identical and cacheable
+        # Tool inputs stream as they're generated; skills.run checks them before anything runs.
+        _tool_cache = [{**t, "eager_input_streaming": True} for t in skills.tool_definitions()]
+        if WEB_SEARCH:
+            _tool_cache.append({"type": "web_search_20260209", "name": "web_search", "max_uses": 3})
+    return _tool_cache
 
 
 def reset():
@@ -62,8 +75,9 @@ def reset():
     _history.clear()
 
 
-def _create():
-    return _get_client().beta.messages.create(
+def _stream(on_text):
+    """One streamed request: text goes to on_text as it arrives; returns the final message."""
+    with _get_client().beta.messages.stream(
         model=MODEL,
         max_tokens=4096,
         system=SYSTEM_PROMPT,
@@ -74,12 +88,34 @@ def _create():
         betas=["server-side-fallback-2026-07-01"],
         fallbacks="default",
         messages=_history,
-    )
+    ) as stream:
+        for text in stream.text_stream:
+            if on_text:
+                on_text(text)
+        return stream.get_final_message()
 
 
-def ask(prompt, on_tool=None):
-    """Send `prompt` to Claude, run any skills it calls, and return the spoken reply.
+def _run_tools(calls, on_tool):
+    """Run Claude's tool calls; independent ones run at the same time."""
+    def run_one(call):
+        if not isinstance(call.input, dict):
+            return "The tool input was malformed, so it did not run."
+        return skills.run(call.name, call.input)
 
+    for call in calls:
+        if on_tool:
+            on_tool(call.name, call.input)
+    needs_user = any(skills.SKILLS.get(c.name) and skills.SKILLS[c.name].confirm for c in calls)
+    if len(calls) == 1 or needs_user:  # confirmations talk to the user one at a time
+        return [run_one(c) for c in calls]
+    with ThreadPoolExecutor(max_workers=len(calls)) as pool:
+        return list(pool.map(run_one, calls))
+
+
+def ask(prompt, on_tool=None, on_text=None):
+    """Send `prompt` to Claude, run any skills it calls, and return the full reply.
+
+    on_text(chunk) receives reply text as it streams in, so it can be spoken right away.
     on_tool(name, args) is called before each skill runs (e.g. to show progress).
     """
     if len(_history) >= MAX_HISTORY_MESSAGES:
@@ -87,10 +123,16 @@ def ask(prompt, on_tool=None):
 
     _history.append({"role": "user", "content": prompt})
     answered = False  # once Claude has replied, history is only ever appended to
+    bad_json = 0
 
     for _ in range(MAX_TOOL_ROUNDS):
         try:
-            response = _create()
+            response = _stream(on_text)
+        except ValueError:  # a tool input arrived as JSON the SDK couldn't parse: ask again
+            bad_json += 1
+            if bad_json > 2:
+                return _fail(answered, "Sorry, something went wrong with my answer. Please try again.")
+            continue
         except anthropic.AuthenticationError:
             return _fail(answered, "I can't reach my brain because I'm not signed in. "
                          "Please run ant auth login, or add your Anthropic API key to the dot env file.")
@@ -117,16 +159,13 @@ def ask(prompt, on_tool=None):
             return reply or "I'm not sure what to say to that."
 
         # Every tool call must get a result, all in one message.
-        results = []
-        for call in tool_calls:
-            if response.stop_reason == "tool_use":
-                if on_tool:
-                    on_tool(call.name, call.input)
-                output = skills.run(call.name, call.input)
-            else:  # reply was cut off mid-call
-                output = "This tool call was cut off and did not run."
-            results.append({"type": "tool_result", "tool_use_id": call.id, "content": output})
-        _history.append({"role": "user", "content": results})
+        if response.stop_reason == "tool_use":
+            outputs = _run_tools(tool_calls, on_tool)
+        else:  # reply was cut off mid-call: don't run a half-written input
+            outputs = ["This tool call was cut off and did not run."] * len(tool_calls)
+        _history.append({"role": "user", "content": [
+            {"type": "tool_result", "tool_use_id": c.id, "content": out}
+            for c, out in zip(tool_calls, outputs)]})
         if response.stop_reason != "tool_use":
             return reply or "Sorry, my answer got cut off. Please ask again."
 

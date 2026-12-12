@@ -1,16 +1,22 @@
 # Core
 anthropic          # Claude, Jarvis's brain
 python-dotenv      # reads your .env file
-pyttsx3            # speaks replies
 SpeechRecognition  # understands your voice
 pyaudio            # microphone access
 psutil             # system status, battery, closing apps
 sympy              # maths
 
+# Voice and wake word
+edge-tts           # natural neural voice (falls back to the Windows voice)
+miniaudio          # low-latency audio playback
+comtypes           # Windows voice (fallback)
+openwakeword       # offline "Hey Jarvis" wake word
+
 # Optional: each one only powers the skills named here
-pyautogui          # typing text, screenshots
+pillow             # screenshots and screen vision
+pyautogui          # typing text
 pyperclip          # clipboard (falls back to PowerShell)
-opencv-python      # camera and photos
+opencv-python      # camera, photos and camera vision
 pywhatkit          # WhatsApp messages, playing YouTube songs
 pyjokes            # jokes (falls back to built-in ones)
 instaloader        # Instagram profile pictures

@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import skills
 
-FILLER = re.compile(r"^(?:(?:hey|ok|okay|hi)\s+)?(?:jarvis[\s,]*)?(?:please\s+|can you\s+|could you\s+|will you\s+|would you\s+)*")
+FILLER = re.compile(r"^(?:(?:hey|ok|okay|hi)\s+)?(?:jarvis[\s,]*)?(?:please\s+|can you\s+|could you\s+|will you\s+|would you\s+)*", re.I)
 
 
 @dataclass
@@ -35,6 +35,17 @@ UNIT = r"(?P<amount>\d+(?:\.\d+)?|an?|one|two|three|four|five|ten|fifteen|twenty
 ROUTES = [
     (r"\b(?:what can you do|what are your (?:skills|features)|help me|^help)$", "capabilities", {}, {}, None),
     (r"^(?:what(?:'s| is) the )?(?:current )?time(?: is it)?(?: now)?$|^what time is it|\bwhat(?:'s| is) (?:the |today'?s )?(?:date|day)\b|\bwhat day is (?:it|today)", "get_time_and_date", {}, {}, None),
+
+    # briefing, routines, focus, dark mode
+    (r"^(?:good morning|morning briefing|daily briefing|brief me|briefing)$|\bwhat(?:'s| is) my day (?:like|look like)", "daily_briefing", {}, {}, None),
+    (r"\b(?:(?:turn|switch) (?P<pre>on|off) )?(?:to )?(?P<mode>dark|light) (?:mode|theme)(?: (?P<state>on|off))?", "dark_mode", {}, {},
+     lambda g: {"on": (g["mode"].lower() == "dark") != ("off" in ((g.get("pre") or "").lower(), (g.get("state") or "").lower()))}),
+    (r"\b(?:start|begin) (?:a |the )?(?:focus|pomodoro|study) (?:session|timer)(?: for (?P<minutes>\d+) minutes?)?|\bpomodoro\b", "start_focus", {}, {}, None),
+    (r"\bfocus for (?P<minutes>\d+) minutes?", "start_focus", {}, {}, None),
+    (r"\b(?:stop|end|cancel) (?:the |my )?(?:focus|pomodoro|study) (?:session|timer)", "stop_focus", {}, {}, None),
+    (r"\bhow (?:long|much) (?:have i|did i) (?:focus|stud)(?:ied|y|ed)(?P<period> today| this week)?", "focus_stats", {}, {}, lambda g: {"period": "today" if "today" in (g.get("period") or "").lower() else "week"}),
+    (r"\b(?:list|show|what are) (?:my )?routines", "list_routines", {}, {}, None),
+    (r"^(?:start |begin |activate |enter |turn on )?(?:the )?(?P<name>[a-z]+(?: [a-z]+)?) (?:mode|routine)$", "start_routine", {}, {}, None),
 
     # timers, reminders, alarms
     (rf"\b(?:set )?(?:a )?timer (?:for )?{UNIT}(?: (?:for|called) (?P<label>.+))?", "set_timer", {}, {}, _seconds_to_minutes),
@@ -143,23 +154,35 @@ ROUTES = [
 _COMPILED = [(re.compile(p), s, fixed, ask, prep) for p, s, fixed, ask, prep in ROUTES]
 
 
-def normalize(text):
-    text = str(text).lower().strip()
-    text = re.sub(r"[!?,;\"]", "", text).rstrip(".").strip()
+def _clean(text):
+    text = re.sub(r"[!?,;\"]", "", str(text).strip()).rstrip(".").strip()
     text = FILLER.sub("", text).strip()
-    return re.sub(r"\s+please$", "", text)
+    return re.sub(r"\s+please$", "", text, flags=re.I)
+
+
+def normalize(text):
+    return _clean(text).lower()
 
 
 def route(text):
-    """Return a Command for `text`, or None if Claude should handle it."""
-    text = normalize(text)
-    if not text:
+    """Return a Command for `text`, or None if Claude should handle it.
+
+    Patterns match the lowercase text; arguments keep the user's own capitals ("finish AI assignment").
+    """
+    original = _clean(text)
+    lower = original.lower()
+    if len(lower) != len(original):  # rare letters whose lowercase changes length
+        original = lower
+    if not lower:
         return None
     for pattern, skill_name, fixed, ask, prep in _COMPILED:
-        m = pattern.search(text)
+        m = pattern.search(lower)
         if not m:
             continue
-        args = {k.rstrip("2"): v.strip() for k, v in m.groupdict().items() if v and v.strip()}
+        args = {}
+        for k, v in m.groupdict().items():
+            if v and v.strip():
+                args[k.rstrip("2")] = original[m.start(k):m.end(k)].strip()
         if prep:
             args = prep(args)
         args = {**fixed, **args}
@@ -171,4 +194,4 @@ def execute(command):
     """Run a Command whose arguments are all filled in."""
     if command.skill == "open_anything":
         return skills.call(skills.open_anything, command.args)
-    return skills.run(command.skill, command.args)
+    return skills.as_text(skills.run(command.skill, command.args))

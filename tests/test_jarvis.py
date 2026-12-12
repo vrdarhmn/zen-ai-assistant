@@ -118,6 +118,18 @@ class TestRouter(unittest.TestCase):
         ("find the file named resume", "find_file", {"name": "resume"}),
         ("search for best python courses", "google_search", {"query": "best python courses"}),
         ("what can you do", "capabilities", {}),
+        ("good morning", "daily_briefing", {}),
+        ("brief me", "daily_briefing", {}),
+        ("study mode", "start_routine", {"name": "study"}),
+        ("start coding mode", "start_routine", {"name": "coding"}),
+        ("turn on dark mode", "dark_mode", {"on": True}),
+        ("turn off dark mode", "dark_mode", {"on": False}),
+        ("light mode", "dark_mode", {"on": False}),
+        ("start a focus session", "start_focus", {}),
+        ("focus for 45 minutes", "start_focus", {"minutes": "45"}),
+        ("stop the focus session", "stop_focus", {}),
+        ("how long did i study today", "focus_stats", {"period": "today"}),
+        ("show my routines", "list_routines", {}),
     ]
 
     def test_cases(self):
@@ -195,6 +207,45 @@ class TestProductivity(TempData):
             skills.confirm = old
 
 
+class TestRoutinesAndFocus(TempData):
+    def test_custom_routine(self):
+        self.assertIn("Saved", skills.create_routine("Chill", [{"skill": "flip_coin"}, {"skill": "roll_dice", "args": {"sides": 6}}]))
+        result = skills.start_routine("chill mode")
+        self.assertIn("Chill mode on", result)
+        self.assertIn("You rolled", result)
+        self.assertIn("chill", skills.list_routines())
+        self.assertIn("can't be used", skills.create_routine("loop", [{"skill": "start_routine"}]))
+        self.assertIn("Deleted", skills.delete_routine("chill"))
+
+    def test_focus_session(self):
+        try:
+            self.assertIn("started", skills.start_focus(minutes=25, task="maths"))
+            self.assertIn("already", skills.start_focus())
+            skills._focus["start"] -= __import__("datetime").timedelta(minutes=30)  # pretend 30 minutes passed
+            self.assertIn("30 minutes", skills.stop_focus())
+            self.assertIn("30 minutes", skills.focus_stats("today"))
+        finally:
+            skills.cancel_reminders()
+
+    def test_reminders_survive_restart(self):
+        try:
+            skills.set_reminder("stretch", 30)
+            saved = skills._load_json("reminders.json", [])
+            self.assertEqual(saved[0]["message"], "Reminder: stretch")
+            for e in list(skills._timers):  # simulate closing Jarvis
+                e["timer"].cancel()
+            skills._timers.clear()
+            self.assertEqual(skills.restore_reminders(), 0)
+            self.assertIn("stretch", skills.list_reminders())
+        finally:
+            skills.cancel_reminders()
+
+    def test_missed_reminder_is_announced(self):
+        skills._save_json("reminders.json", [{"due": "2020-01-01T09:00:00", "message": "Reminder: old one"}])
+        self.assertEqual(skills.restore_reminders(), 1)
+        self.assertIn("old one", skills.announcements.get_nowait())
+
+
 class TestRun(unittest.TestCase):
     def test_unknown_and_missing(self):
         self.assertIn("don't have a skill", skills.run("make_coffee"))
@@ -209,6 +260,17 @@ class TestRun(unittest.TestCase):
         def needs_package():
             import not_a_real_package  # noqa: F401
         self.assertIn("pip install not_a_real_package", skills.call(needs_package))
+
+
+class TestSentenceSplitter(unittest.TestCase):
+    def test_speaks_whole_sentences_as_they_arrive(self):
+        from voice import SentenceSplitter
+        s = SentenceSplitter()
+        out = []
+        for chunk in ["It's 3", ".5 degrees in Lah", "ore. Take a ", "jacket! Also", " bring water"]:
+            out += s.feed(chunk)
+        self.assertEqual(out, ["It's 3.5 degrees in Lahore.", "Take a jacket!"])
+        self.assertEqual(s.flush(), ["Also bring water"])
 
 
 class TestHelpers(unittest.TestCase):

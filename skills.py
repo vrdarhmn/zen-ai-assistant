@@ -131,7 +131,16 @@ def call(func, args=None):
         return f"I need the {package} package for that. Please run pip install {package}."
     except Exception as e:
         return f"Sorry, that didn't work: {e}"
+    if isinstance(result, list):  # content blocks, e.g. an image for Claude to look at
+        return result
     return str(result) if result is not None else "Done."
+
+
+def as_text(result):
+    """A skill result as plain text (image results keep only their text parts)."""
+    if isinstance(result, list):
+        return " ".join(b.get("text", "") for b in result if b.get("type") == "text").strip()
+    return str(result)
 
 
 # --------------------------------------------------------------------------
@@ -157,13 +166,13 @@ def _save_json(name, data):
         json.dump(data, f, indent=2, ensure_ascii=False)
 
 
-def _http(url, timeout=10):
+def _http(url, timeout=8):
     req = urllib.request.Request(url, headers={"User-Agent": "Jarvis-Assistant/2.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
 
-def _http_json(url, timeout=10):
+def _http_json(url, timeout=8):
     return json.loads(_http(url, timeout))
 
 
@@ -235,20 +244,54 @@ def get_time_and_date():
     return now.strftime("It's %I:%M %p on %A, %d %B %Y.").replace(" 0", " ")
 
 
-def _schedule(seconds, message):
+def _schedule(seconds, message, persist=False, on_fire=None, label=None):
+    """Announce `message` after `seconds`. persist=True survives restarting Jarvis.
+
+    `label` is the short name shown in lists, e.g. "stretch" or "focus session ends".
+    """
+    seconds = round(seconds)
     due = datetime.datetime.now() + datetime.timedelta(seconds=seconds)
-    entry = {"due": due, "message": message}
+    entry = {"due": due, "message": message, "persist": persist, "label": label or message}
 
     def fire():
         if entry in _timers:
             _timers.remove(entry)
+            if persist:
+                _save_reminders()
         notify(message)
+        if on_fire:
+            on_fire()
 
     entry["timer"] = threading.Timer(seconds, fire)
     entry["timer"].daemon = True
     entry["timer"].start()
     _timers.append(entry)
+    if persist:
+        _save_reminders()
     return due
+
+
+def _save_reminders():
+    _save_json("reminders.json", [{"due": e["due"].isoformat(timespec="seconds"), "message": e["message"], "label": e["label"]}
+                                  for e in _timers if e.get("persist")])
+
+
+def restore_reminders():
+    """Re-arm saved reminders and alarms after a restart; announce any that were missed."""
+    now = datetime.datetime.now()
+    missed = 0
+    for r in _load_json("reminders.json", []):
+        try:
+            due = datetime.datetime.fromisoformat(r["due"])
+        except (KeyError, ValueError):
+            continue
+        if due > now:
+            _schedule((due - now).total_seconds(), r["message"], persist=True, label=r.get("label"))
+        else:
+            missed += 1
+            announcements.put(f"While I was off, you missed this. {r['message']}")
+    _save_reminders()
+    return missed
 
 
 def _span(seconds):
@@ -259,7 +302,7 @@ def _span(seconds):
     m, s = divmod(rem, 60)
     parts = [f"{h} hour{'s' * (h != 1)}" if h else "",
              f"{m} minute{'s' * (m != 1)}" if m else "",
-             f"{s} second{'s' * (s != 1)}" if s and not h else ""]
+             f"{s} second{'s' * (s != 1)}" if s and seconds < 120 else ""]
     return " and ".join(p for p in parts if p) or "0 seconds"
 
 
@@ -272,11 +315,11 @@ def set_timer(minutes, label=""):
     if seconds <= 0:
         return "Please give me a timer length."
     name = f"{label} timer" if label else "timer"
-    _schedule(seconds, f"Your {name} is done!")
+    _schedule(seconds, f"Your {name} is done!", label=name)
     return f"Okay, {name} set for {_span(seconds)}."
 
 
-@skill("Remind the user about something after a number of minutes (only while Jarvis is running).",
+@skill("Remind the user about something after a number of minutes. Saved, so it survives restarting Jarvis.",
        {"message": {"type": "string", "description": "What to remind them about."},
         "minutes": {"type": "number", "description": "How many minutes from now."}},
        required=["message", "minutes"])
@@ -284,7 +327,7 @@ def set_reminder(message, minutes):
     seconds = float(_number(minutes, 0)) * 60
     if seconds <= 0:
         return "Please tell me when to remind you."
-    _schedule(seconds, f"Reminder: {message}")
+    _schedule(seconds, f"Reminder: {message}", persist=True, label=str(message))
     return f"Okay, I'll remind you to {message} in {_span(seconds)}."
 
 
@@ -305,7 +348,7 @@ def _parse_clock(text):
     return hour, minute
 
 
-@skill("Set an alarm for a clock time today or tomorrow (only while Jarvis is running).",
+@skill("Set an alarm for a clock time today or tomorrow. Saved, so it survives restarting Jarvis.",
        {"time": {"type": "string", "description": "Clock time, e.g. '7:30 am' or '19:30'."},
         "label": {"type": "string", "description": "Optional reason for the alarm."}},
        required=["time"])
@@ -317,7 +360,7 @@ def set_alarm(time, label=""):
     due = now.replace(hour=parsed[0], minute=parsed[1], second=0, microsecond=0)
     if due <= now:
         due += datetime.timedelta(days=1)
-    _schedule((due - now).total_seconds(), f"Alarm! {label}".strip())
+    _schedule((due - now).total_seconds(), f"Alarm! {label}".strip(), persist=True, label=f"alarm {label}".strip())
     day = "today" if due.date() == now.date() else "tomorrow"
     return f"Alarm set for {due.strftime('%I:%M %p').lstrip('0')} {day}."
 
@@ -327,7 +370,7 @@ def list_reminders():
     if not _timers:
         return "You have no timers or reminders running."
     now = datetime.datetime.now()
-    items = [f"{e['message']} in {_span((e['due'] - now).total_seconds())}"
+    items = [f"{e['label']} in {_span((e['due'] - now).total_seconds())}"
              for e in sorted(_timers, key=lambda e: e["due"])]
     return "Coming up: " + "; ".join(items) + "."
 
@@ -338,6 +381,7 @@ def cancel_reminders():
     for e in list(_timers):
         e["timer"].cancel()
     _timers.clear()
+    _save_reminders()
     return f"Cancelled {count} timer{'s' * (count != 1)}." if count else "There was nothing to cancel."
 
 
@@ -592,9 +636,17 @@ def wikipedia_summary(topic, sentences=2):
 # Weather, news, location, internet
 # --------------------------------------------------------------------------
 
+_location_cache = {"at": 0.0, "value": None}
+
+
 def _location():
-    data = _http_json("https://get.geojs.io/v1/ip/geo.json")
-    return data.get("city") or "", data.get("country") or "", data.get("ip") or ""
+    """(city, country, public ip), looked up at most every 10 minutes."""
+    if _location_cache["value"] and time.time() - _location_cache["at"] < 600:
+        return _location_cache["value"]
+    data = _http_json("https://get.geojs.io/v1/ip/geo.json", timeout=5)
+    value = (data.get("city") or "", data.get("country") or "", data.get("ip") or "")
+    _location_cache.update(at=time.time(), value=value)
+    return value
 
 
 @skill("Get the current weather for a city. Leave city empty for the user's current location.",
@@ -1278,6 +1330,244 @@ def instagram_profile(username, download_picture=False):
 
 
 # --------------------------------------------------------------------------
+# Vision: Claude looks at the screen or through the webcam
+# --------------------------------------------------------------------------
+
+# The HUD sets these so its own window isn't in the screenshot.
+screen_hooks = {"hide": None, "show": None}
+
+
+def _image_block(img, max_side=1568):
+    """A PIL image as a Claude image content block (resized and compressed for speed)."""
+    import base64
+    import io
+    img = img.convert("RGB")
+    img.thumbnail((max_side, max_side))
+    buf = io.BytesIO()
+    img.save(buf, format="JPEG", quality=80)
+    return {"type": "image", "source": {"type": "base64", "media_type": "image/jpeg",
+                                        "data": base64.standard_b64encode(buf.getvalue()).decode()}}
+
+
+@skill("Look at the user's screen. Use it whenever they ask about something on their screen: an error message, "
+       "code, a web page, a document, a chart, a form, or 'what is this?'. Returns a screenshot for you to read.")
+def look_at_screen():
+    from PIL import ImageGrab
+    hide, show = screen_hooks["hide"], screen_hooks["show"]
+    if hide:
+        hide()
+    try:
+        shot = ImageGrab.grab(all_screens=False)
+    finally:
+        if show:
+            show()
+    return [_image_block(shot), {"type": "text", "text": "This is the user's screen right now."}]
+
+
+@skill("Look through the webcam. Use it when the user asks you to look at them, at something they're holding up, "
+       "or at their surroundings. Returns a photo for you to describe.")
+def look_through_camera():
+    import cv2
+    from PIL import Image
+    frame = _camera["frame"]
+    if frame is None:
+        cap = cv2.VideoCapture(0)
+        ok = False
+        for _ in range(12):  # let the camera adjust its exposure
+            ok, frame = cap.read()
+        cap.release()
+        if not ok:
+            return "I couldn't use the camera."
+    img = Image.fromarray(cv2.cvtColor(frame, cv2.COLOR_BGR2RGB))
+    return [_image_block(img, 1024), {"type": "text", "text": "This is what the webcam sees right now."}]
+
+
+# --------------------------------------------------------------------------
+# Daily briefing, routines and focus sessions
+# --------------------------------------------------------------------------
+
+@skill("Give the user a daily briefing: greeting, date, weather, reminders, tasks and top headlines. "
+       "Use for 'good morning', 'brief me' or 'what's my day like'.")
+def daily_briefing():
+    from concurrent.futures import ThreadPoolExecutor
+    now = datetime.datetime.now()
+    part = "morning" if now.hour < 12 else "afternoon" if now.hour < 18 else "evening"
+    with ThreadPoolExecutor(3) as pool:  # fetch the slow parts at the same time
+        w = pool.submit(call, weather)
+        n = pool.submit(call, news, {"count": 3})
+    lines = [f"Good {part}, Warda. It's {now:%A, %d %B}.".replace(" 0", " ")]
+    if not w.result().startswith("Sorry"):
+        lines.append(w.result())
+    if _timers:
+        lines.append(list_reminders())
+    tasks = _load_json("todo.json", [])
+    if tasks:
+        top = ", ".join(t["task"] for t in tasks[:3])
+        lines.append(f"You have {len(tasks)} task{'s' * (len(tasks) != 1)} on your list, starting with {top}.")
+    else:
+        lines.append("Your to-do list is clear.")
+    focus = _focus_minutes(datetime.date.today() - datetime.timedelta(days=6))
+    if focus:
+        lines.append(f"You've focused for {_span(focus * 60)} this week. Keep it up!")
+    if not n.result().startswith("Sorry"):
+        lines.append(n.result())
+    return " ".join(lines)
+
+
+_focus = {"entry": None, "start": None, "minutes": 0, "task": ""}
+
+
+def _log_focus(minutes, task):
+    if minutes >= 1:
+        log = _load_json("focus.json", [])
+        log.append({"date": datetime.date.today().isoformat(), "minutes": round(minutes), "task": task})
+        _save_json("focus.json", log)
+
+
+def _focus_minutes(since):
+    return sum(e["minutes"] for e in _load_json("focus.json", [])
+               if datetime.date.fromisoformat(e["date"]) >= since)
+
+
+@skill("Start a focus (pomodoro) session: Jarvis announces when it's time for a break, then when the break is over, "
+       "and keeps track of total focus time.",
+       {"minutes": {"type": "number", "description": "Focus length in minutes (default 25)."},
+        "break_minutes": {"type": "number", "description": "Break length in minutes (default 5)."},
+        "task": {"type": "string", "description": "Optional: what the user is working on."}})
+def start_focus(minutes=25, break_minutes=5, task=""):
+    if _focus["entry"] in _timers:
+        left = (_focus["entry"]["due"] - datetime.datetime.now()).total_seconds()
+        return f"You're already in a focus session, with {_span(left)} to go."
+    minutes = float(_number(minutes, 25) or 25)
+    rest = float(_number(break_minutes, 5) or 5)
+
+    def finished():
+        _log_focus(minutes, task)
+        _focus["entry"] = None
+        _schedule(rest * 60, "Break's over! Ready for another focus session?", label="break ends")
+
+    break_text = f"{rest:g}-minute break" if rest >= 1 else f"{_span(rest * 60)} break"
+    _schedule(minutes * 60, f"Focus session complete, great work! Take a {break_text}.", on_fire=finished,
+              label="focus session ends")
+    _focus.update(entry=_timers[-1], start=datetime.datetime.now(), minutes=minutes, task=str(task))
+    what = f" on {task}" if task else ""
+    return f"Focus session started{what} for {_span(minutes * 60)}. I'll tell you when it's break time."
+
+
+@skill("Stop the current focus session early (the time so far still counts).")
+def stop_focus():
+    entry = _focus["entry"]
+    if entry not in _timers:
+        return "There's no focus session running."
+    entry["timer"].cancel()
+    _timers.remove(entry)
+    done = (datetime.datetime.now() - _focus["start"]).total_seconds() / 60
+    _log_focus(done, _focus["task"])
+    _focus["entry"] = None
+    return f"Focus session stopped. You focused for {_span(done * 60)}."
+
+
+@skill("Tell the user how long they've focused (from focus sessions) today, this week, or in total.",
+       {"period": {"type": "string", "enum": ["today", "week", "all"]}})
+def focus_stats(period="week"):
+    today = datetime.date.today()
+    since = {"today": today, "week": today - datetime.timedelta(days=6)}.get(period, datetime.date.min)
+    minutes = _focus_minutes(since)
+    label = {"today": "today", "week": "in the last 7 days"}.get(period, "in total")
+    if not minutes:
+        return f"No focus sessions {label} yet. Say start a focus session to begin."
+    return f"You've focused for {_span(minutes * 60)} {label}."
+
+
+# Each step is (skill name, arguments). Users can add their own by voice (create_routine).
+DEFAULT_ROUTINES = {
+    "study": [("open_app", {"name": "vs code"}), ("open_website", {"site": "google classroom"}),
+              ("play_on_youtube", {"query": "lofi hip hop study music"}), ("start_focus", {"minutes": 25})],
+    "coding": [("open_app", {"name": "vs code"}), ("open_website", {"site": "github"}),
+               ("open_website", {"site": "stack overflow"})],
+    "focus": [("start_focus", {"minutes": 25}), ("set_volume", {"action": "down", "steps": 10})],
+    "morning": [("daily_briefing", {})],
+    "night": [("dark_mode", {"on": True}), ("set_brightness", {"level": "30"}), ("list_reminders", {})],
+    "break": [("play_on_youtube", {"query": "relaxing music"}), ("set_timer", {"minutes": 10, "label": "break"})],
+}
+_routine_depth = threading.local()
+
+
+def _routines():
+    custom = {k: [tuple(s) for s in v] for k, v in _load_json("routines.json", {}).items()}
+    return {**DEFAULT_ROUTINES, **custom}
+
+
+@skill("Run a routine: a named series of actions. Built in: study, coding, focus, morning, night, break; "
+       "the user can create more with create_routine.",
+       {"name": {"type": "string", "description": "Routine name, e.g. 'study'."}}, required=["name"])
+def start_routine(name):
+    routines = _routines()
+    key = _clean_name(name).replace(" mode", "").replace(" routine", "")
+    steps = routines.get(key) or next((v for k, v in routines.items() if k in key or key in k), None)
+    if not steps:
+        return f"I don't have a routine called {name}. You have: {', '.join(routines)}."
+    if getattr(_routine_depth, "active", False):
+        return "Routines can't start other routines."
+    _routine_depth.active = True
+    try:
+        results = [as_text(run(skill_name, dict(args))) for skill_name, args in steps]
+    finally:
+        _routine_depth.active = False
+    return f"{key.title()} mode on. " + " ".join(r for r in results if r)
+
+
+@skill("Create or replace a custom routine from existing skills, e.g. a 'gaming' routine that opens Steam and Discord.",
+       {"name": {"type": "string", "description": "Routine name, one or two words."},
+        "steps": {"type": "array", "description": "Actions in order.",
+                  "items": {"type": "object",
+                            "properties": {"skill": {"type": "string", "description": "A skill name, e.g. open_app."},
+                                           "args": {"type": "object", "description": "That skill's arguments."}},
+                            "required": ["skill"]}}},
+       required=["name", "steps"])
+def create_routine(name, steps):
+    if isinstance(steps, str):
+        steps = json.loads(steps)
+    clean = []
+    for step in steps:
+        skill_name = step.get("skill", "")
+        if skill_name not in SKILLS or skill_name in ("start_routine", "create_routine", "delete_routine"):
+            return f"{skill_name} can't be used in a routine."
+        clean.append([skill_name, step.get("args") or {}])
+    routines = _load_json("routines.json", {})
+    routines[_clean_name(name)] = clean
+    _save_json("routines.json", routines)
+    return f"Saved your {name} routine with {len(clean)} step{'s' * (len(clean) != 1)}. Say start {name} mode to run it."
+
+
+@skill("List the available routines.")
+def list_routines():
+    return "Your routines: " + ", ".join(_routines()) + "."
+
+
+@skill("Delete a custom routine.", {"name": {"type": "string"}}, required=["name"])
+def delete_routine(name):
+    routines = _load_json("routines.json", {})
+    if routines.pop(_clean_name(name), None) is None:
+        return f"There's no custom routine called {name}."
+    _save_json("routines.json", routines)
+    return f"Deleted the {name} routine."
+
+
+@skill("Turn Windows dark mode on or off.", {"on": {"type": "boolean", "description": "true for dark, false for light."}},
+       required=["on"])
+def dark_mode(on):
+    import winreg
+    dark = str(on).lower() not in ("false", "off", "0", "no", "light")
+    key = winreg.OpenKey(winreg.HKEY_CURRENT_USER,
+                         r"Software\Microsoft\Windows\CurrentVersion\Themes\Personalize", 0, winreg.KEY_SET_VALUE)
+    with key:
+        for name in ("AppsUseLightTheme", "SystemUsesLightTheme"):
+            winreg.SetValueEx(key, name, 0, winreg.REG_DWORD, 0 if dark else 1)
+    return f"{'Dark' if dark else 'Light'} mode is on."
+
+
+# --------------------------------------------------------------------------
 # Help
 # --------------------------------------------------------------------------
 
@@ -1287,7 +1577,8 @@ def capabilities():
             "and play music. I can check the weather, forecast, news, your location and internet, and system status, "
             "battery, volume, brightness and windows. I can set timers, reminders and alarms, keep your to-do list, "
             "notes and memories, translate, define words, do maths and currency conversion, take screenshots and "
-            "photos, send WhatsApp messages, and answer anything else you ask.")
+            "photos, send WhatsApp messages, look at your screen or through the camera, give you a daily briefing, "
+            "run routines like study mode, time your focus sessions, and answer anything else you ask.")
 
 
 if __name__ == "__main__":

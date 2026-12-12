@@ -29,18 +29,33 @@ def tool_use(id_, name, input_):
     return NS(type="tool_use", id=id_, name=name, input=input_)
 
 
+class FakeStream:
+    def __init__(self, response):
+        self.response = response
+        self.text_stream = (b.text for b in response.content if b.type == "text")
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def get_final_message(self):
+        return self.response
+
+
 class FakeClient:
     """Replays scripted responses and records each request's messages."""
 
     def __init__(self, responses):
         self.responses = list(responses)
         self.requests = []
-        self.beta = NS(messages=NS(create=self.create))
+        self.beta = NS(messages=NS(stream=self.stream))
 
-    def create(self, **kwargs):
+    def stream(self, **kwargs):
         self.requests.append([dict(m) for m in kwargs["messages"]])
         self.tools = kwargs["tools"]
-        return self.responses.pop(0)
+        return FakeStream(self.responses.pop(0))
 
 
 class TestBrainLoop(unittest.TestCase):
@@ -51,10 +66,33 @@ class TestBrainLoop(unittest.TestCase):
         brain._client = FakeClient(responses)
         return brain._client
 
-    def test_plain_answer(self):
+    def test_plain_answer_streams(self):
         self.use(NS(stop_reason="end_turn", content=[text("Hello Warda!")]))
-        self.assertEqual(brain.ask("hi"), "Hello Warda!")
+        chunks = []
+        self.assertEqual(brain.ask("hi", on_text=chunks.append), "Hello Warda!")
+        self.assertEqual(chunks, ["Hello Warda!"])
         self.assertEqual([m["role"] for m in brain._history], ["user", "assistant"])
+
+    def test_independent_tools_run_together(self):
+        import threading
+        import time
+        import skills
+        started = []
+
+        def slow(**kw):
+            started.append(time.perf_counter())
+            time.sleep(0.3)
+            return threading.current_thread().name
+
+        skills.SKILLS["zz_slow"] = skills.Skill("zz_slow", slow, "test")
+        try:
+            calls = [tool_use(f"t{i}", "zz_slow", {}) for i in range(3)]
+            begin = time.perf_counter()
+            outputs = brain._run_tools(calls, None)
+            self.assertLess(time.perf_counter() - begin, 0.8)  # not 0.9s one after another
+            self.assertEqual(len(set(outputs)), 3)
+        finally:
+            del skills.SKILLS["zz_slow"]
 
     def test_tool_call_then_answer(self):
         client = self.use(
@@ -90,7 +128,7 @@ class TestBrainLoop(unittest.TestCase):
         def fail(**kwargs):
             raise Offline()
 
-        brain._client = NS(beta=NS(messages=NS(create=fail)))
+        brain._client = NS(beta=NS(messages=NS(stream=fail)))
         self.assertIn("can't connect", brain.ask("hello"))
         self.assertEqual(brain._history, [])
 
