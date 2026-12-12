@@ -4,7 +4,7 @@ Each skill is a plain function that does one job and returns a sentence for
 Zen to say. The same registry serves two callers:
 
 * router.py matches spoken commands to skills directly (free and offline).
-* brain.py hands every skill to Claude as a tool, so Claude can use them too.
+* brain.py hands every skill to Gemini as a tool, so Gemini can use them too.
 
 Heavy libraries are imported inside the skill that needs them, so a missing
 package only disables that one skill instead of crashing Zen.
@@ -73,7 +73,7 @@ def skill(description, params=None, required=(), confirm=""):
 
 
 def tool_definitions():
-    """All skills as Claude tool definitions (stable order)."""
+    """All skills as tool definitions for the AI brain (stable order)."""
     return [{
         "name": s.name,
         "description": s.description,
@@ -162,7 +162,7 @@ def call(func, args=None):
         return f"I need the {package} package for that. Please run pip install {package}."
     except Exception as e:
         return f"Sorry, that didn't work: {e}"
-    if isinstance(result, list):  # content blocks, e.g. an image for Claude to look at
+    if isinstance(result, list):  # content blocks, e.g. an image for the AI to look at
         return result
     return str(result) if result is not None else "Done."
 
@@ -634,16 +634,28 @@ def youtube_search(query):
     return f"Here are YouTube's results for {query}."
 
 
+def _top_youtube_video(query):
+    """The id of YouTube's top result for a search, or None."""
+    req = urllib.request.Request(f"https://www.youtube.com/results?search_query={_q(query)}",
+                                 headers={"User-Agent": "Mozilla/5.0", "Accept-Language": "en"})
+    try:
+        page = urllib.request.urlopen(req, timeout=8).read().decode("utf-8", "replace")
+    except Exception:
+        return None
+    found = re.search(r'"videoId":"([A-Za-z0-9_-]{11})"', page) or re.search(r"watch\?v=([A-Za-z0-9_-]{11})", page)
+    return found.group(1) if found else None
+
+
 @skill("Play a song or video on YouTube (plays the top result).",
        {"query": {"type": "string", "description": "Song or video to play."}}, required=["query"])
 def play_on_youtube(query):
-    try:
-        import pywhatkit
-        pywhatkit.playonyt(query)
-        return f"Playing {query} on YouTube."
-    except ModuleNotFoundError:
+    video = _top_youtube_video(query)
+    if not video:   # offline or YouTube changed its page: show the results instead
         youtube_search(query)
-        return f"Here are YouTube results for {query}. Install pywhatkit to play the top one automatically."
+        return f"Here are YouTube results for {query}."
+    import webbrowser
+    webbrowser.open(f"https://www.youtube.com/watch?v={video}")
+    return f"Playing {query} on YouTube."
 
 
 @skill("Get a short summary of a topic from Wikipedia.",
@@ -1453,12 +1465,15 @@ def instagram_profile(username, download_picture=False):
         return f"Here is {user}'s Instagram profile."
     import instaloader
     loader = instaloader.Instaloader(dirname_pattern=_data_path("instagram", "{target}"), quiet=True)
-    loader.download_profile(user, profile_pic_only=True)
+    try:
+        loader.download_profile(user, profile_pic_only=True)
+    except Exception:   # Instagram often blocks downloads without a login, or the profile doesn't exist
+        return f"I opened {user}'s profile, but Instagram didn't let me save the picture."
     return f"Opened {user}'s profile and saved their profile picture in the instagram folder."
 
 
 # --------------------------------------------------------------------------
-# Vision: Claude looks at the screen or through the webcam
+# Vision: the AI looks at the screen or through the webcam
 # --------------------------------------------------------------------------
 
 # The HUD sets these so its own window isn't in the screenshot.
@@ -1466,7 +1481,7 @@ screen_hooks = {"hide": None, "show": None}
 
 
 def _image_block(img, max_side=1568):
-    """A PIL image as a Claude image content block (resized and compressed for speed)."""
+    """A PIL image as an image content block (resized and compressed for speed)."""
     import base64
     import io
     img = img.convert("RGB")
@@ -1649,23 +1664,42 @@ def start_routine(name):
     return f"{key.title()} mode on. " + " ".join(r for r in results if r)
 
 
-@skill("Create or replace a custom routine from existing skills, e.g. a 'gaming' routine that opens Steam and Discord.",
+@skill("Create or replace a custom routine, e.g. a 'gaming' routine that opens Steam and Discord. "
+       "Give the steps as short plain commands, the way the user would say them.",
        {"name": {"type": "string", "description": "Routine name, one or two words."},
-        "steps": {"type": "array", "description": "Actions in order.",
-                  "items": {"type": "object",
-                            "properties": {"skill": {"type": "string", "description": "A skill name, e.g. open_app."},
-                                           "args": {"type": "object", "description": "That skill's arguments."}},
-                            "required": ["skill"]}}},
+        "steps": {"type": "array", "description": "Commands in order, e.g. ['open steam', 'open discord', 'volume up'].",
+                  "items": {"type": "string"}}},
        required=["name", "steps"])
 def create_routine(name, steps):
+    """Steps can be plain commands ("open steam, play lofi on youtube") or {"skill", "args"} pairs."""
+    import router
     if isinstance(steps, str):
-        steps = json.loads(steps)
+        try:
+            steps = json.loads(steps)
+        except ValueError:   # plain words: "open steam, open discord and turn the volume up"
+            steps = [p for p in re.split(r",|;|\band then\b|\bthen\b|\band\b", steps) if p.strip()]
     clean = []
     for step in steps:
-        skill_name = step.get("skill", "")
+        if isinstance(step, str):
+            command = router.route(step)
+            if command is None:
+                return f"I don't know how to do '{step.strip()}' as a routine step. Try a simple command like 'open notepad'."
+            skill_name, args = command.skill, command.args
+            if skill_name == "open_anything":   # "open X": decide now whether X is a folder, website or app
+                key = _clean_name(args.get("name", ""))
+                if key in FOLDERS:
+                    skill_name, args = "open_folder", {"folder": key}
+                elif key in WEBSITES or "." in key:
+                    skill_name, args = "open_website", {"site": args.get("name", "")}
+                else:
+                    skill_name, args = "open_app", {"name": args.get("name", "")}
+        else:
+            skill_name, args = step.get("skill", ""), step.get("args") or {}
         if skill_name not in SKILLS or skill_name in ("start_routine", "create_routine", "delete_routine"):
-            return f"{skill_name} can't be used in a routine."
-        clean.append([skill_name, step.get("args") or {}])
+            return f"{skill_name or 'That'} can't be used in a routine."
+        clean.append([skill_name, args])
+    if not clean:
+        return "A routine needs at least one step."
     routines = _load_json("routines.json", {})
     routines[_clean_name(name)] = clean
     _save_json("routines.json", routines)

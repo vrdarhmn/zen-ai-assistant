@@ -4,6 +4,7 @@ Run from the zen folder:  python -m unittest discover tests -v
 No microphone, internet or Claude credentials needed.
 """
 
+import json
 import os
 import re
 import sys
@@ -228,6 +229,18 @@ class TestRoutinesAndFocus(TempData):
         self.assertIn("chill", skills.list_routines())
         self.assertIn("can't be used", skills.create_routine("loop", [{"skill": "start_routine"}]))
         self.assertIn("Deleted", skills.delete_routine("chill"))
+
+    def test_routine_in_plain_words(self):
+        # how people (and the AI brain) describe a routine: plain commands, no skill names
+        self.assertIn("3 steps", skills.create_routine("Lucky", "flip a coin, roll a dice and then what time is it"))
+        steps = skills._routines()["lucky"]
+        self.assertEqual([s[0] for s in steps], ["flip_coin", "roll_dice", "get_time_and_date"])
+        self.assertIn("4 steps", skills.create_routine("Gaming", ["open zz-not-a-real-app", "open youtube", "open downloads", "volume up"]))
+        self.assertEqual([s[0] for s in skills._routines()["gaming"]], ["open_app", "open_website", "open_folder", "set_volume"])
+        self.assertIn("don't know how", skills.create_routine("Odd", ["dance the tango with me"]))
+        import brain
+        # every tool's inputs are in a form Gemini accepts (no free-form objects)
+        self.assertNotIn('"OBJECT", "description"', json.dumps(brain._tools()))
 
     def test_focus_session(self):
         try:
@@ -818,3 +831,107 @@ class TestEyeContact(unittest.TestCase):
             self.assertIsNone(finder.find(numpy.zeros((360, 640, 3), dtype=numpy.uint8)))
         finally:
             finder.close()
+
+
+class TestGeminiBrain(TempData):
+    """A fake Gemini stands in, so these never use the internet or the free quota."""
+
+    def setUp(self):
+        super().setUp()
+        import brain
+        self.brain = brain
+        brain.reset()
+        self.old = (brain._request, brain._state.copy(), os.environ.get("GEMINI_API_KEY"))
+        os.environ["GEMINI_API_KEY"] = "test-key-not-real"
+        brain._state.update(model="gemini-test", search=True, thinking=True)
+        self.bodies, self.replies = [], []
+
+        def fake(url, body=None, stream=False):
+            self.bodies.append(json.loads(json.dumps(body)))
+            reply = self.replies.pop(0)
+            if isinstance(reply, Exception):
+                raise reply
+            yield from reply
+        brain._request = fake
+
+    def tearDown(self):
+        self.brain._request, state, key = self.old
+        self.brain._state.clear()
+        self.brain._state.update(state)
+        if key is None:
+            os.environ.pop("GEMINI_API_KEY", None)
+        else:
+            os.environ["GEMINI_API_KEY"] = key
+        self.brain.reset()
+        super().tearDown()
+
+    @staticmethod
+    def chunk(*parts, finish=None):
+        cand = {"content": {"role": "model", "parts": list(parts)}}
+        if finish:
+            cand["finishReason"] = finish
+        return {"candidates": [cand]}
+
+    def test_streams_text(self):
+        self.replies.append([self.chunk({"text": "Hello "}), self.chunk({"text": "Warda."}, finish="STOP")])
+        heard = []
+        self.assertEqual(self.brain.ask("hi", on_text=heard.append), "Hello Warda.")
+        self.assertEqual("".join(heard), "Hello Warda.")
+        body = self.bodies[0]
+        self.assertEqual(body["contents"][0], {"role": "user", "parts": [{"text": "hi"}]})
+        names = [f["name"] for f in body["tools"][0]["functionDeclarations"]]
+        self.assertIn("add_task", names)
+        self.assertEqual(len(names), len(skills.SKILLS))
+        self.assertIn({"googleSearch": {}}, body["tools"])
+        timer = next(f for f in body["tools"][0]["functionDeclarations"] if f["name"] == "set_timer")
+        self.assertEqual(timer["parameters"]["type"], "OBJECT")
+        clock = next(f for f in body["tools"][0]["functionDeclarations"] if f["name"] == "get_time_and_date")
+        self.assertNotIn("parameters", clock)   # Gemini refuses an empty parameter list
+
+    def test_uses_a_skill_then_answers(self):
+        call = {"functionCall": {"name": "add_task", "args": {"task": "buy milk"}, "id": "c1"}, "thoughtSignature": "sig"}
+        self.replies.append([self.chunk(call, finish="STOP")])
+        self.replies.append([self.chunk({"text": "Added buy milk."}, finish="STOP")])
+        used = []
+        self.assertEqual(self.brain.ask("add buy milk", on_tool=lambda n, a: used.append(n)), "Added buy milk.")
+        self.assertEqual(used, ["add_task"])
+        self.assertIn("buy milk", skills.run("list_tasks"))
+        second = self.bodies[1]["contents"]
+        self.assertEqual(second[1], {"role": "model", "parts": [call]})   # signature kept unchanged
+        result = second[2]["parts"][0]["functionResponse"]
+        self.assertEqual((result["name"], result["id"]), ("add_task", "c1"))
+
+    def test_screenshot_results_become_pictures(self):
+        calls = [type("C", (), {"name": "look_at_screen", "id": None})()]
+        out = [[{"type": "image", "source": {"type": "base64", "media_type": "image/jpeg", "data": "QUJD"}},
+                {"type": "text", "text": "This is the user's screen right now."}]]
+        msg = self.brain._results_message(calls, out)
+        self.assertEqual(msg["parts"][0]["functionResponse"]["response"]["result"], "This is the user's screen right now.")
+        self.assertEqual(msg["parts"][1], {"inlineData": {"mimeType": "image/jpeg", "data": "QUJD"}})
+
+    def test_friendly_errors(self):
+        B = self.brain.BrainError
+        cases = [(B(429, "quota"), "free Gemini questions"), (B(403, "denied"), "key was refused"),
+                 (B(400, "API key not valid"), "key was refused"), (B(503, ""), "trouble"),
+                 (__import__("urllib.error").error.URLError("offline"), "internet")]
+        for error, words in cases:
+            with self.subTest(words=words):
+                self.replies.append(error)
+                self.assertIn(words, self.brain.ask("hello"))
+                self.assertEqual(self.brain._history, [])   # the unanswered question is dropped
+
+    def test_retries_without_search_when_the_model_cant_mix_it(self):
+        self.replies.append(self.brain.BrainError(400, "Tool use with function calling is unsupported with search"))
+        self.replies.append([self.chunk({"text": "Fine."}, finish="STOP")])
+        self.assertEqual(self.brain.ask("hello"), "Fine.")
+        self.assertNotIn({"googleSearch": {}}, self.bodies[1]["tools"])
+
+    def test_no_key_is_explained(self):
+        os.environ.pop("GEMINI_API_KEY")
+        os.environ.pop("GOOGLE_API_KEY", None)
+        self.assertIn("GEMINI_API_KEY", self.brain.ask("hello"))
+        self.assertEqual(self.bodies, [])
+
+    def test_blocked_answer(self):
+        self.replies.append([{"promptFeedback": {"blockReason": "SAFETY"}}])
+        self.assertIn("can't help", self.brain.ask("something bad"))
