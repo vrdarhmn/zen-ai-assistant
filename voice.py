@@ -1,12 +1,12 @@
-"""Jarvis's voice: natural neural speech that never blocks, with instant interruption.
+"""Zen's voice: natural neural speech that never blocks, with instant interruption.
 
 Speaker.say(text) queues a sentence and returns at once. Up to three upcoming
 sentences are turned into audio at the same time while the current one plays,
-so long answers flow without gaps. Short phrases Jarvis says often are cached
+so long answers flow without gaps. Short phrases Zen says often are cached
 on disk and play instantly the next time.
 
 Voice: Microsoft's neural voices via edge-tts (default en-GB-RyanNeural, a
-British "Jarvis" voice), played through an always-open audio device
+calm British voice), played through an always-open audio device
 (miniaudio) for low latency. Offline, or without those packages, it falls back
 to the built-in Windows voice (SAPI).
 """
@@ -23,10 +23,10 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-NEURAL_VOICE = os.getenv("JARVIS_VOICE_NAME", "en-GB-RyanNeural")
-RATE = int(os.getenv("JARVIS_VOICE_RATE", "1"))  # -10 slow ... 10 fast
+NEURAL_VOICE = os.getenv("ZEN_VOICE_NAME", "en-GB-RyanNeural")
+RATE = int(os.getenv("ZEN_VOICE_RATE", "1"))  # -10 slow ... 10 fast
 SAMPLE_RATE = 24000
-CACHE_DIR = os.path.join(os.getenv("JARVIS_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
+CACHE_DIR = os.path.join(os.getenv("ZEN_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
                          "voice_cache")
 CACHE_MAX_CHARS = 90
 
@@ -39,7 +39,7 @@ class Speaker:
         self.play_q = queue.Queue()
         self.on_speaking = None      # callback(bool) for the HUD
         self.synth_pool = ThreadPoolExecutor(3, thread_name_prefix="voice-synth")
-        self.neural = neural and os.getenv("JARVIS_NEURAL_VOICE", "on").lower() not in ("off", "0", "no")
+        self.neural = neural and os.getenv("ZEN_NEURAL_VOICE", "on").lower() not in ("off", "0", "no")
         if self.neural:
             try:
                 import edge_tts  # noqa: F401
@@ -287,7 +287,7 @@ def _mci(command):
 
 def _play_mp3_file(mp3, alias, cancelled):
     """Fallback player: Windows' built-in media control (slower to start)."""
-    fd, path = tempfile.mkstemp(suffix=".mp3", prefix="jarvis_")
+    fd, path = tempfile.mkstemp(suffix=".mp3", prefix="zen_")
     with os.fdopen(fd, "wb") as f:
         f.write(mp3)
     _mci(f'open "{path}" type mpegvideo alias {alias}')

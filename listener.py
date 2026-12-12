@@ -1,16 +1,25 @@
-"""Jarvis's ears: an always-open microphone, a "Hey Jarvis" wake word, and speech to text.
+"""Zen's ears: an always-open microphone, a "Hey Zen" wake word, and speech to text.
 
-The wake word runs offline on the laptop with openWakeWord's pretrained
-"hey jarvis" model, so nothing leaves the computer until you say it. Without
-openWakeWord installed, Jarvis listens for its name in what you say instead.
+Two ways to hear "Hey Zen":
+
+* Offline (best): put a custom openWakeWord model at models/hey_zen.onnx
+  (see README, "Train the wake word"). It runs on the laptop, so nothing
+  leaves the computer until you say the wake word, and it can interrupt Zen.
+* Name spotting (works straight away): Zen transcribes what it hears with
+  speech recognition and wakes when a phrase contains "Zen".
 """
 
 import os
+import re
 
+HERE = os.path.dirname(os.path.abspath(__file__))
 RATE = 16000          # what the wake-word model expects
 FRAME = 1280          # 80 ms of audio per wake-word check
-WAKE_THRESHOLD = float(os.getenv("JARVIS_WAKE_THRESHOLD", "0.5"))
-LANGUAGE = os.getenv("JARVIS_LANGUAGE", "en-IN")
+WAKE_MODEL = os.getenv("ZEN_WAKE_MODEL", os.path.join(HERE, "models", "hey_zen.onnx"))
+WAKE_THRESHOLD = float(os.getenv("ZEN_WAKE_THRESHOLD", "0.5"))
+LANGUAGE = os.getenv("ZEN_LANGUAGE", "en-IN")
+# How speech recognition tends to write the name: "Zen", "Xen", "Zenn".
+NAME = re.compile(r"\b(?:(?:hey|hi|ok|okay)\s+)?(?:zen|xen|zenn)\b[\s,.]*", re.I)
 
 
 class Listener:
@@ -30,21 +39,19 @@ class Listener:
 
     @staticmethod
     def _load_wake_model():
+        if not os.path.exists(WAKE_MODEL):
+            print("(No offline wake-word model yet, so I'll listen for my name with speech recognition.)")
+            return None
         try:
-            import openwakeword
             from openwakeword.model import Model
-            try:
-                return Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
-            except Exception:
-                openwakeword.utils.download_models(["hey_jarvis"])  # first run only
-                return Model(wakeword_models=["hey_jarvis"], inference_framework="onnx")
+            return Model(wakeword_models=[WAKE_MODEL], inference_framework="onnx")
         except Exception as e:
             print(f"(Offline wake word unavailable ({type(e).__name__}); I'll listen for my name instead.)")
             return None
 
     # ---- wake word ------------------------------------------------------------
     def heard_wake_word(self):
-        """Read ~80 ms of audio; True if it contained "hey Jarvis". Needs the offline model."""
+        """Read ~80 ms of audio; True if it contained "hey Zen". Needs the offline model."""
         if not self.wake_model:
             return False
         import numpy as np
@@ -68,16 +75,16 @@ class Listener:
                         return typed
                 if self.heard_wake_word():
                     return ""
-        # Fallback: listen to phrases and wake when one starts with "jarvis".
+        # Name spotting: listen to phrases and wake on one that contains "Zen".
         while True:
             if poll:
                 typed = poll()
                 if typed:
                     return typed
-            said = self.hear(timeout=3, limit=8).lower()
-            if "jarvis" in said:
-                rest = said.split("jarvis", 1)[1].strip(" ,.")
-                return rest or ""
+            said = self.hear(timeout=3, limit=8)
+            rest = after_name(said)
+            if rest is not None:
+                return rest  # "" if they only said "Hey Zen"
 
     # ---- speech to text ---------------------------------------------------------
     def hear(self, timeout=6, limit=12):
@@ -94,3 +101,12 @@ class Listener:
         except sr.RequestError:
             print("(speech recognition service unreachable)")
             return ""
+
+
+def after_name(said):
+    """If `said` contains the wake name, return what came after it ("" if nothing); else None.
+
+    "hey zen what's the time" -> "what's the time";  "a dozen eggs" -> None
+    """
+    m = NAME.search(said or "")
+    return said[m.end():].strip() if m else None

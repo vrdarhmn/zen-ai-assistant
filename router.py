@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 
 import skills
 
-FILLER = re.compile(r"^(?:(?:hey|ok|okay|hi)\s+)?(?:jarvis[\s,]*)?(?:please\s+|can you\s+|could you\s+|will you\s+|would you\s+)*", re.I)
+FILLER = re.compile(r"^(?:(?:hey|ok|okay|hi)\s+)?(?:(?:zen|xen|zenn)(?!\s+(?:mode|routine)\b)[\s,]*)?(?:please\s+|can you\s+|could you\s+|will you\s+|would you\s+)*", re.I)
 
 
 @dataclass

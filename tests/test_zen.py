@@ -1,6 +1,6 @@
-"""Offline tests for Jarvis's skills and command router.
+"""Offline tests for Zen's skills and command router.
 
-Run from the jarvis folder:  python -m unittest discover tests -v
+Run from the zen folder:  python -m unittest discover tests -v
 No microphone, internet or Claude credentials needed.
 """
 
@@ -18,7 +18,7 @@ import router  # noqa: E402
 
 
 class TempData(unittest.TestCase):
-    """Point Jarvis's data folder at a throwaway directory for each test."""
+    """Point Zen's data folder at a throwaway directory for each test."""
 
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -59,7 +59,7 @@ class TestToolDefinitions(unittest.TestCase):
 class TestRouter(unittest.TestCase):
     CASES = [
         ("what time is it", "get_time_and_date", {}),
-        ("Jarvis, what's the date today?", "get_time_and_date", {}),
+        ("Zen, what's the date today?", "get_time_and_date", {}),
         ("open notepad", "open_anything", {"name": "notepad"}),
         ("please open my portfolio", "open_anything", {"name": "my portfolio"}),
         ("close chrome", "close_app", {"name": "chrome"}),
@@ -232,7 +232,7 @@ class TestRoutinesAndFocus(TempData):
             skills.set_reminder("stretch", 30)
             saved = skills._load_json("reminders.json", [])
             self.assertEqual(saved[0]["message"], "Reminder: stretch")
-            for e in list(skills._timers):  # simulate closing Jarvis
+            for e in list(skills._timers):  # simulate closing Zen
                 e["timer"].cancel()
             skills._timers.clear()
             self.assertEqual(skills.restore_reminders(), 0)
@@ -260,6 +260,26 @@ class TestRun(unittest.TestCase):
         def needs_package():
             import not_a_real_package  # noqa: F401
         self.assertIn("pip install not_a_real_package", skills.call(needs_package))
+
+
+class TestName(unittest.TestCase):
+    def test_wake_name_spotting(self):
+        from listener import after_name
+        self.assertEqual(after_name("Hey Zen what's the time"), "what's the time")
+        self.assertEqual(after_name("okay xen, open notepad"), "open notepad")
+        self.assertEqual(after_name("Hey Zen"), "")
+        self.assertIsNone(after_name("buy a dozen eggs"))
+        self.assertIsNone(after_name("the citizen app"))
+        self.assertIsNone(after_name(""))
+
+    def test_router_ignores_the_name(self):
+        self.assertEqual(router.route("hey zen, what time is it").skill, "get_time_and_date")
+        cmd = router.route("Zen, add Finish AI assignment to my to do list")
+        self.assertEqual(cmd.args["task"], "Finish AI assignment")
+        cmd = router.route("hey zen zen mode")
+        self.assertEqual((cmd.skill, cmd.args["name"]), ("start_routine", "zen"))
+        cmd = router.route("zen mode")
+        self.assertEqual((cmd.skill, cmd.args["name"]), ("start_routine", "zen"))
 
 
 class TestSentenceSplitter(unittest.TestCase):

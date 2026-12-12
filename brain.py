@@ -1,4 +1,4 @@
-"""Jarvis's brain: Claude answers questions and uses Jarvis's skills as tools.
+"""Zen's brain: Claude answers questions and uses Zen's skills as tools.
 
 Every skill in skills.py is offered to Claude as a tool, so a request like
 "remind me to call Ammi when it's 5 o'clock" or "is it colder in Lahore than
@@ -16,13 +16,14 @@ import anthropic
 
 import skills
 
-MODEL = os.getenv("JARVIS_MODEL", "claude-opus-5-5")
-WEB_SEARCH = os.getenv("JARVIS_WEB_SEARCH", "on").lower() not in ("off", "0", "false", "no")
+MODEL = os.getenv("ZEN_MODEL", "claude-opus-5-5")
+WEB_SEARCH = os.getenv("ZEN_WEB_SEARCH", "on").lower() not in ("off", "0", "false", "no")
 MAX_TOOL_ROUNDS = 8  # stop a runaway chain of tool calls
 
 # Replies are spoken aloud, so keep them short and free of markdown.
 SYSTEM_PROMPT = (
-    "You are Jarvis, a friendly voice assistant running on Warda's Windows laptop. "
+    "You are Zen (short for Zero-Effort Navigator), a voice assistant running on Warda's Windows laptop. "
+    "Your manner is calm, warm and efficient. "
     "Your replies are read aloud by a text-to-speech engine, so answer in plain, "
     "natural spoken sentences: no markdown, bullet points, code blocks, emojis or URLs. "
     "Keep answers to one to three short sentences unless Warda asks for more detail.\n\n"

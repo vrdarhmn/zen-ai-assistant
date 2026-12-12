@@ -1,13 +1,13 @@
-"""Jarvis's skills: everything Jarvis can do, in one registry.
+"""Zen's skills: everything Zen can do, in one registry.
 
 Each skill is a plain function that does one job and returns a sentence for
-Jarvis to say. The same registry serves two callers:
+Zen to say. The same registry serves two callers:
 
 * router.py matches spoken commands to skills directly (free and offline).
 * brain.py hands every skill to Claude as a tool, so Claude can use them too.
 
 Heavy libraries are imported inside the skill that needs them, so a missing
-package only disables that one skill instead of crashing Jarvis.
+package only disables that one skill instead of crashing Zen.
 """
 
 import datetime
@@ -28,8 +28,8 @@ import xml.etree.ElementTree as ET
 from dataclasses import dataclass, field
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-# Personal files Jarvis writes (tasks, notes, memories, screenshots). Git-ignored.
-DATA_DIR = os.getenv("JARVIS_DATA_DIR") or os.path.join(HERE, "data")
+# Personal files Zen writes (tasks, notes, memories, screenshots). Git-ignored.
+DATA_DIR = os.getenv("ZEN_DATA_DIR") or os.path.join(HERE, "data")
 HOME = os.path.expanduser("~")
 
 # pip package names for imports that differ, used in "please install" messages.
@@ -85,7 +85,7 @@ def tool_definitions():
     } for s in SKILLS.values()]
 
 
-# Hooks the front end (jarvis.py) replaces.
+# Hooks the front end (zen.py) replaces.
 def confirm(question):
     """Ask the user a yes/no question. Default: refuse, so nothing risky runs unattended."""
     return False
@@ -96,7 +96,7 @@ announcements = queue.Queue()  # messages from timers, spoken by the main loop
 
 def notify(message):
     """Announce something from a background thread (timers, reminders)."""
-    print(f"\n[Jarvis] {message}")
+    print(f"\n[Zen] {message}")
     try:
         import winsound
         winsound.MessageBeep()
@@ -167,7 +167,7 @@ def _save_json(name, data):
 
 
 def _http(url, timeout=8):
-    req = urllib.request.Request(url, headers={"User-Agent": "Jarvis-Assistant/2.0"})
+    req = urllib.request.Request(url, headers={"User-Agent": "Zen-Assistant/2.0"})
     with urllib.request.urlopen(req, timeout=timeout) as resp:
         return resp.read().decode("utf-8", errors="replace")
 
@@ -245,7 +245,7 @@ def get_time_and_date():
 
 
 def _schedule(seconds, message, persist=False, on_fire=None, label=None):
-    """Announce `message` after `seconds`. persist=True survives restarting Jarvis.
+    """Announce `message` after `seconds`. persist=True survives restarting Zen.
 
     `label` is the short name shown in lists, e.g. "stretch" or "focus session ends".
     """
@@ -306,7 +306,7 @@ def _span(seconds):
     return " and ".join(p for p in parts if p) or "0 seconds"
 
 
-@skill("Start a countdown timer. Jarvis announces when it ends (only while Jarvis is running).",
+@skill("Start a countdown timer. Zen announces when it ends (only while Zen is running).",
        {"minutes": {"type": "number", "description": "Length in minutes, e.g. 0.5 for 30 seconds."},
         "label": {"type": "string", "description": "Optional name, e.g. 'tea'."}},
        required=["minutes"])
@@ -319,7 +319,7 @@ def set_timer(minutes, label=""):
     return f"Okay, {name} set for {_span(seconds)}."
 
 
-@skill("Remind the user about something after a number of minutes. Saved, so it survives restarting Jarvis.",
+@skill("Remind the user about something after a number of minutes. Saved, so it survives restarting Zen.",
        {"message": {"type": "string", "description": "What to remind them about."},
         "minutes": {"type": "number", "description": "How many minutes from now."}},
        required=["message", "minutes"])
@@ -348,7 +348,7 @@ def _parse_clock(text):
     return hour, minute
 
 
-@skill("Set an alarm for a clock time today or tomorrow. Saved, so it survives restarting Jarvis.",
+@skill("Set an alarm for a clock time today or tomorrow. Saved, so it survives restarting Zen.",
        {"time": {"type": "string", "description": "Clock time, e.g. '7:30 am' or '19:30'."},
         "label": {"type": "string", "description": "Optional reason for the alarm."}},
        required=["time"])
@@ -438,7 +438,7 @@ FOLDERS = {
     "desktop": os.path.join(HOME, "Desktop"), "pictures": os.path.join(HOME, "Pictures"),
     "music": os.path.join(HOME, "Music"), "videos": os.path.join(HOME, "Videos"),
     "onedrive": os.path.join(HOME, "OneDrive"), "home": HOME,
-    "jarvis": HERE, "jarvis data": DATA_DIR,
+    "zen": HERE, "zen data": DATA_DIR,
 }
 
 
@@ -490,7 +490,7 @@ def close_app(name):
     targets = PROCESSES.get(key, [key.replace(" ", "")])
     protected = {os.getpid()}
     try:
-        protected.update(p.pid for p in psutil.Process().parents())  # never close Jarvis's own window
+        protected.update(p.pid for p in psutil.Process().parents())  # never close Zen's own window
     except Exception:
         pass
     closed = 0
@@ -520,7 +520,7 @@ def open_website(site):
     return f"Opening {site}."
 
 
-@skill("Open a common folder: downloads, documents, desktop, pictures, music, videos, onedrive, home, jarvis.",
+@skill("Open a common folder: downloads, documents, desktop, pictures, music, videos, onedrive, home, zen.",
        {"folder": {"type": "string", "description": "Folder name."}}, required=["folder"])
 def open_folder(folder):
     key = _clean_name(folder)
@@ -705,7 +705,7 @@ def news(topic="", count=5):
         d = _http_json(f"https://newsapi.org/v2/top-headlines?country=us&pageSize={count}&apiKey={key}")
         titles = [a.get("title", "") for a in d.get("articles", [])]
     if not titles:  # Google News RSS needs no key
-        region = os.getenv("JARVIS_NEWS_REGION", "US").upper()
+        region = os.getenv("ZEN_NEWS_REGION", "US").upper()
         params = f"hl=en-{region}&gl={region}&ceid={region}:en"
         url = (f"https://news.google.com/rss/search?q={_q(topic)}&{params}" if topic
                else f"https://news.google.com/rss?{params}")
@@ -1075,7 +1075,7 @@ def empty_recycle_bin():
 # Screen, keyboard, clipboard, camera
 # --------------------------------------------------------------------------
 
-@skill("Take a screenshot and save it in Jarvis's screenshots folder.",
+@skill("Take a screenshot and save it in Zen's screenshots folder.",
        {"name": {"type": "string", "description": "Optional file name."}})
 def take_screenshot(name=""):
     from PIL import ImageGrab  # installed with pyautogui
@@ -1141,7 +1141,7 @@ def _camera_loop():
             if not ok:
                 break
             _camera["frame"] = frame
-            cv2.imshow("Jarvis Camera (Esc to close)", frame)
+            cv2.imshow("Zen Camera (Esc to close)", frame)
             if cv2.waitKey(30) & 0xFF == 27:
                 break
     finally:
@@ -1170,7 +1170,7 @@ def close_camera():
     return "Camera closed."
 
 
-@skill("Take a photo with the webcam and save it in Jarvis's photos folder.")
+@skill("Take a photo with the webcam and save it in Zen's photos folder.")
 def take_photo():
     import cv2
     frame = _camera["frame"]
@@ -1429,7 +1429,7 @@ def _focus_minutes(since):
                if datetime.date.fromisoformat(e["date"]) >= since)
 
 
-@skill("Start a focus (pomodoro) session: Jarvis announces when it's time for a break, then when the break is over, "
+@skill("Start a focus (pomodoro) session: Zen announces when it's time for a break, then when the break is over, "
        "and keeps track of total focus time.",
        {"minutes": {"type": "number", "description": "Focus length in minutes (default 25)."},
         "break_minutes": {"type": "number", "description": "Break length in minutes (default 5)."},
@@ -1487,6 +1487,8 @@ DEFAULT_ROUTINES = {
                ("open_website", {"site": "stack overflow"})],
     "focus": [("start_focus", {"minutes": 25}), ("set_volume", {"action": "down", "steps": 10})],
     "morning": [("daily_briefing", {})],
+    "zen": [("play_on_youtube", {"query": "calm meditation music"}), ("set_brightness", {"level": "40"}),
+            ("set_timer", {"minutes": 10, "label": "calm break"})],
     "night": [("dark_mode", {"on": True}), ("set_brightness", {"level": "30"}), ("list_reminders", {})],
     "break": [("play_on_youtube", {"query": "relaxing music"}), ("set_timer", {"minutes": 10, "label": "break"})],
 }
@@ -1498,7 +1500,7 @@ def _routines():
     return {**DEFAULT_ROUTINES, **custom}
 
 
-@skill("Run a routine: a named series of actions. Built in: study, coding, focus, morning, night, break; "
+@skill("Run a routine: a named series of actions. Built in: study, coding, focus, morning, night, break, zen; "
        "the user can create more with create_routine.",
        {"name": {"type": "string", "description": "Routine name, e.g. 'study'."}}, required=["name"])
 def start_routine(name):
@@ -1571,7 +1573,7 @@ def dark_mode(on):
 # Help
 # --------------------------------------------------------------------------
 
-@skill("Describe what Jarvis can do.")
+@skill("Describe what Zen can do.")
 def capabilities():
     return ("I can open and close apps, websites and folders, find files, search Google, YouTube and Wikipedia, "
             "and play music. I can check the weather, forecast, news, your location and internet, and system status, "

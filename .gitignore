@@ -1,7 +1,7 @@
 # Secrets
 .env
 
-# Personal data Jarvis writes while running (tasks, notes, memories, contacts, screenshots, photos)
+# Personal data Zen writes while running (tasks, notes, memories, contacts, screenshots, photos)
 data/
 todo.txt
 voice_notes.txt

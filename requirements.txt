@@ -1,5 +1,5 @@
 # Core
-anthropic          # Claude, Jarvis's brain
+anthropic          # Claude, Zen's brain
 python-dotenv      # reads your .env file
 SpeechRecognition  # understands your voice
 pyaudio            # microphone access
@@ -10,7 +10,7 @@ sympy              # maths
 edge-tts           # natural neural voice (falls back to the Windows voice)
 miniaudio          # low-latency audio playback
 comtypes           # Windows voice (fallback)
-openwakeword       # offline "Hey Jarvis" wake word
+openwakeword       # offline "Hey Zen" wake word
 
 # Optional: each one only powers the skills named here
 pillow             # screenshots and screen vision

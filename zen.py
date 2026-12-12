@@ -1,17 +1,17 @@
-"""Jarvis: a Python voice assistant for Windows, with Claude as its brain.
+"""Zen: a Python voice assistant for Windows, with Claude as its brain.
 
-    python jarvis.py              desktop HUD with voice ("Hey Jarvis")
-    python jarvis.py --console    in the terminal, no window
-    python jarvis.py --text       type instead of talking (no microphone needed)
-    python jarvis.py --mute       don't speak replies out loud
-    python jarvis.py --no-wake    answer every phrase, no "Hey Jarvis" needed
+    python zen.py              desktop HUD with voice ("Hey Zen")
+    python zen.py --console    in the terminal, no window
+    python zen.py --text       type instead of talking (no microphone needed)
+    python zen.py --mute       don't speak replies out loud
+    python zen.py --no-wake    answer every phrase, no "Hey Zen" needed
 
-Say "Hey Jarvis", then your command. Right after Jarvis answers you can ask a
-follow-up without the wake word. Say "Hey Jarvis" while it's talking (or press
+Say "Hey Zen", then your command. Right after Zen answers you can ask a
+follow-up without the wake word. Say "Hey Zen" while it's talking (or press
 any key in the terminal) to interrupt it.
 
 Common commands are matched instantly by router.py (free, works offline).
-Everything else goes to Claude (brain.py), which can use all of Jarvis's skills.
+Everything else goes to Claude (brain.py), which can use all of Zen's skills.
 """
 
 import argparse
@@ -36,7 +36,7 @@ from voice import SentenceSplitter, Speaker
 brain = None  # loaded in the background at start-up (importing the SDK takes a moment)
 
 EXIT_WORDS = {"exit", "goodbye", "good bye", "quit", "bye", "you can sleep", "ok goodbye", "okay goodbye",
-              "go to sleep", "bye jarvis", "goodbye jarvis", "shut down jarvis", "exit jarvis"}
+              "go to sleep", "bye zen", "goodbye zen", "shut down zen", "exit zen"}
 YES_WORDS = ("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "do it", "go ahead", "confirm", "haan", "ji")
 
 
@@ -58,14 +58,14 @@ def _chime():
         pass
 
 
-class Jarvis:
+class Zen:
     def __init__(self, text_mode=False, mute=False, wake_word=True, ui=None, inbox=None):
         self.text_mode = text_mode
         self.ui = ui                       # callback(kind, data) for the HUD
         self.inbox = inbox or queue.Queue()  # commands typed into the HUD
         self.stop_requested = threading.Event()
         self.follow_up = False             # listen once without the wake word
-        self.interrupted = False           # user cut Jarvis off with the wake word
+        self.interrupted = False           # user cut Zen off with the wake word
         self.voice = None if mute else Speaker()
         if self.voice:
             self.voice.on_speaking = lambda on: self.emit("state", "speaking" if on else "idle")
@@ -88,8 +88,8 @@ class Jarvis:
     def say(self, text):
         """Queue `text` to be spoken (returns immediately)."""
         text = str(text)
-        print(f"Jarvis: {text}")
-        self.emit("jarvis", text)
+        print(f"Zen: {text}")
+        self.emit("zen", text)
         if self.voice:
             self.voice.say(text)
 
@@ -127,7 +127,7 @@ class Jarvis:
     def _typed(self):
         if not self.ui:
             try:
-                return input("You: ").replace("﻿", "").strip()  # drop a byte-order mark from piped input
+                return input("You: ").replace("\ufeff", "").strip()  # drop a byte-order mark from piped input
             except EOFError:
                 return "exit"
         while True:
@@ -152,7 +152,7 @@ class Jarvis:
         return text
 
     def next_command(self):
-        """Wait for the next command: typed, a follow-up, or "Hey Jarvis" + speech."""
+        """Wait for the next command: typed, a follow-up, or "Hey Zen" + speech."""
         self.done_speaking()
         self._announce()
         if self.text_mode:
@@ -168,7 +168,7 @@ class Jarvis:
                 return text
         self.emit("state", "sleeping")
         woke = self.listener.wait_for_wake_word(poll=self._poll)
-        if woke:  # typed in the HUD, or said "Jarvis, <command>" in one go
+        if woke:  # typed in the HUD, or said "Zen, <command>" in one go
             return woke
         _chime()
         return self._hear()
@@ -195,7 +195,7 @@ class Jarvis:
         part = "morning" if now.hour < 12 else "afternoon" if now.hour < 18 else "evening"
         self.say(f"Good {part}, Warda! It's {now:%I:%M %p}.".replace(" 0", " "))
         if self.listener and self.listener.wake_word:
-            self.say("Say Hey Jarvis whenever you need me.")
+            self.say("Say Hey Zen whenever you need me.")
         else:
             self.say("What can I do for you?")
 
@@ -263,7 +263,7 @@ class Jarvis:
         self._brain_thread.start()
         missed = skills.restore_reminders()
         if missed:
-            print(f"({missed} reminder(s) went off while Jarvis was closed)")
+            print(f"({missed} reminder(s) went off while Zen was closed)")
         self.greet()
         while True:
             query = self.next_command()
@@ -274,22 +274,22 @@ class Jarvis:
             try:
                 if not self.handle(query):
                     break
-            except Exception as e:  # keep Jarvis alive whatever happens
+            except Exception as e:  # keep Zen alive whatever happens
                 import traceback
                 traceback.print_exc()
                 self.say(f"Sorry, something went wrong: {e}")
-            if os.getenv("JARVIS_TIMING"):
+            if os.getenv("ZEN_TIMING"):
                 print(f"  ({time.perf_counter() - started:.2f}s)")
             self.follow_up = bool(self.listener) and not self.text_mode
         self.emit("quit")
 
 
 def main():
-    parser = argparse.ArgumentParser(description="Jarvis voice assistant")
+    parser = argparse.ArgumentParser(description="Zen voice assistant")
     parser.add_argument("--console", action="store_true", help="run in the terminal without the HUD window")
     parser.add_argument("--text", action="store_true", help="type instead of speaking")
     parser.add_argument("--mute", action="store_true", help="print replies without speaking them")
-    parser.add_argument("--no-wake", action="store_true", help="no 'Hey Jarvis' needed")
+    parser.add_argument("--no-wake", action="store_true", help="no 'Hey Zen' needed")
     args = parser.parse_args()
     options = dict(text_mode=args.text, mute=args.mute, wake_word=not args.no_wake)
     if not args.console:
@@ -300,7 +300,7 @@ def main():
         except ImportError as e:
             print(f"(HUD unavailable: {e}; running in the terminal.)")
     try:
-        Jarvis(**options).run()
+        Zen(**options).run()
     except KeyboardInterrupt:
         print("\nGoodbye!")
         sys.exit(0)

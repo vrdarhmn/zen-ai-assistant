@@ -1,11 +1,11 @@
-"""Jarvis's HUD: an animated desktop window around the voice assistant.
+"""Zen's HUD: an animated desktop window around the voice assistant.
 
-The arc reactor in the middle shows what Jarvis is doing (asleep, listening,
+The glowing core in the middle shows what Zen is doing (asleep, listening,
 thinking, speaking). Around it: the conversation, a box to type commands,
 the clock and weather, live system stats, your tasks, reminders and focus time.
 
 Built with tkinter (part of Python), so there's nothing extra to install.
-Jarvis itself runs on a background thread and sends events here through a queue.
+Zen itself runs on a background thread and sends events here through a queue.
 """
 
 import math
@@ -27,7 +27,7 @@ GREEN = "#3ddc97"
 RED = "#ff5470"
 STATES = {  # colour, label, spin speed, glow
     "starting": (DIM, "Starting…", 2.0, 0.3),
-    "sleeping": (DIM, "Say “Hey Jarvis”", 0.4, 0.25),
+    "sleeping": (DIM, "Say “Hey Zen”", 0.4, 0.25),
     "idle": (CYAN, "Ready", 0.8, 0.45),
     "listening": (CYAN, "Listening…", 3.0, 1.0),
     "thinking": (AMBER, "Thinking…", 5.0, 0.8),
@@ -46,8 +46,8 @@ def _mix(c1, c2, t):
     return "#" + "".join(f"{round(x + (y - x) * t):02x}" for x, y in zip(a, b))
 
 
-class Reactor:
-    """The animated arc-reactor ring."""
+class Core:
+    """The animated glowing core ring."""
 
     def __init__(self, canvas, cx, cy):
         self.c, self.cx, self.cy = canvas, cx, cy
@@ -67,7 +67,7 @@ class Reactor:
         self.inner = [c.create_arc(cx - 132, cy - 132, cx + 132, cy + 132, style="arc", width=3, outline=CYAN)
                       for _ in range(6)]
         self.core = c.create_oval(0, 0, 0, 0, outline=CYAN, width=3)
-        self.title = c.create_text(cx, cy - 6, text="J.A.R.V.I.S", fill=TEXT, font=_font(22, "bold"))
+        self.title = c.create_text(cx, cy - 6, text="Z.E.N.", fill=TEXT, font=_font(22, "bold"))
         self.label = c.create_text(cx, cy + 24, text="", fill=DIM, font=_font(11))
 
     def tick(self, t):
@@ -97,17 +97,17 @@ class HUD:
     def __init__(self, root, text_mode=False, mute=False, wake_word=True):
         self.root = root
         self.events = queue.Queue()
-        root.title("J.A.R.V.I.S")
+        root.title("Z.E.N. - Zero-Effort Navigator")
         root.configure(bg=BG)
         root.geometry("1280x740")
         root.minsize(1100, 660)
         self._build()
         skills.screen_hooks.update(hide=self._hide_for_screenshot, show=lambda: self.events.put(("show", None)))
 
-        self.inbox = queue.Queue()  # typed commands, accepted even while Jarvis is starting up
-        self.jarvis = None
+        self.inbox = queue.Queue()  # typed commands, accepted even while Zen is starting up
+        self.zen = None
         options = dict(text_mode=text_mode, mute=mute, wake_word=wake_word)
-        threading.Thread(target=self._run_jarvis, args=(options,), daemon=True, name="jarvis").start()
+        threading.Thread(target=self._run_zen, args=(options,), daemon=True, name="zen").start()
         threading.Thread(target=self._weather_loop, daemon=True, name="weather").start()
         self.t0 = time.perf_counter()
         self._animate()
@@ -125,12 +125,12 @@ class HUD:
         root.columnconfigure(1, weight=1)
         root.rowconfigure(0, weight=1)
 
-        # left: reactor + system stats
+        # left: core + system stats
         left = tk.Frame(root, bg=BG)
         left.grid(row=0, column=0, sticky="ns", padx=(16, 8), pady=16)
         self.canvas = tk.Canvas(left, width=400, height=400, bg=BG, highlightthickness=0)
         self.canvas.pack()
-        self.reactor = Reactor(self.canvas, 200, 200)
+        self.reactor = Core(self.canvas, 200, 200)
         stats = self._panel(left, "System")
         stats.pack(fill="x", pady=(12, 0))
         self.bars = {}
@@ -156,7 +156,7 @@ class HUD:
                            padx=14, pady=8, insertbackground=CYAN, state="disabled", spacing3=6)
         self.log.pack(fill="both", expand=True, padx=2, pady=(0, 6))
         self.log.tag_config("you_name", foreground=GREEN, font=("Segoe UI", 10, "bold"))
-        self.log.tag_config("jarvis_name", foreground=CYAN, font=("Segoe UI", 10, "bold"))
+        self.log.tag_config("zen_name", foreground=CYAN, font=("Segoe UI", 10, "bold"))
         self.log.tag_config("tool", foreground=AMBER, font=("Consolas", 9))
         bar = tk.Frame(mid, bg=BG)
         bar.grid(row=1, column=0, sticky="ew", pady=(10, 0))
@@ -202,7 +202,7 @@ class HUD:
         if who == "tool":
             self.log.insert("end", f"   ⚙ {text}\n", "tool")
         else:
-            self.log.insert("end", ("YOU" if who == "you" else "JARVIS") + "\n", f"{who}_name")
+            self.log.insert("end", ("YOU" if who == "you" else "ZEN") + "\n", f"{who}_name")
             self.log.insert("end", text + "\n")
         self.log.configure(state="disabled")
         self.log.see("end")
@@ -214,22 +214,22 @@ class HUD:
             self.inbox.put(text)
 
     def _stop(self):
-        if self.jarvis:
-            self.jarvis.stop_requested.set()
-            if self.jarvis.voice:
-                self.jarvis.voice.stop()
+        if self.zen:
+            self.zen.stop_requested.set()
+            if self.zen.voice:
+                self.zen.voice.stop()
 
     # ---- background threads -------------------------------------------------------
-    def _run_jarvis(self, options):
+    def _run_zen(self, options):
         try:
-            import jarvis  # microphone, wake word and voice set up here, off the UI thread
-            self.jarvis = jarvis.Jarvis(**options, inbox=self.inbox,
+            import zen  # microphone, wake word and voice set up here, off the UI thread
+            self.zen = zen.Zen(**options, inbox=self.inbox,
                                         ui=lambda kind, data: self.events.put((kind, data)))
-            self.jarvis.run()
+            self.zen.run()
         except Exception as e:
             import traceback
             traceback.print_exc()
-            self.events.put(("jarvis", f"I crashed: {e}"))
+            self.events.put(("zen", f"I crashed: {e}"))
         self.events.put(("quit", None))
 
     def _weather_loop(self):
@@ -249,7 +249,7 @@ class HUD:
                 kind, data = self.events.get_nowait()
                 if kind == "state":
                     self.reactor.state = data
-                elif kind in ("you", "jarvis"):
+                elif kind in ("you", "zen"):
                     self._write(kind, data)
                 elif kind == "tool":
                     self._write("tool", data.replace("_", " "))
