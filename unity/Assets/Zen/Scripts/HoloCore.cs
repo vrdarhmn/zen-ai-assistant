@@ -6,9 +6,8 @@ namespace Zen
     /// <summary>
     /// The holographic core in the middle of the screen: Zen's "face".
     ///
-    /// Layers, from the inside out: a breathing heart glow, a cloud of sparks on a
-    /// sphere, dashed and solid rings tilted at different angles, orbiting lights,
-    /// and a clock-face of ticks. Colour, speed and motion follow Zen's state:
+    /// Layers, from the inside out: a soft heart glow, the particle entity (ZenEntity),
+    /// dashed and solid rings tilted at different angles, orbiting lights, and a clock-face of ticks. Colour, speed and motion follow Zen's state:
     /// slow and dim when asleep, teal and wide open when listening, amber and
     /// swirling when thinking, rippling with the voice when speaking.
     /// </summary>
@@ -40,10 +39,16 @@ namespace Zen
         public float Arousal = 0.3f;       // 0 calm .. 1 excited
         public float Confidence = 1f;      // 0 unsure .. 1 sure: below ~0.7 the core flickers
         public readonly float[] Bands = new float[8];   // Zen's voice spectrum, low to high
+        public Vector2 Look;               // where Zen looks: -1..1 across the screen (you, or your mouse)
+        public ZenEntity Entity { get; private set; }
         float flicker = 1f;
 
         /// <summary>A bloom of light: Zen found an answer.</summary>
-        public void Burst() => pulse = Mathf.Max(pulse, 1f);
+        public void Burst()
+        {
+            pulse = Mathf.Max(pulse, 1f);
+            if (Entity != null) Entity.Bloom();
+        }
 
         const int Bars = 120;
         Mesh wave, focusArc;
@@ -54,9 +59,6 @@ namespace Zen
         readonly List<Ring> rings = new List<Ring>();
         readonly List<Orbiter> orbiters = new List<Orbiter>();
         Renderer heart, heartCore, haze, flare;
-        ParticleSystem sparks;
-        ParticleSystem.Particle[] points;
-        Vector3[] basePoints;
         Material glowLine, glowSoft;
         Color color;
         float spin = 0.6f, energy = 0.5f, time;
@@ -101,7 +103,10 @@ namespace Zen
             AddOrbiter(rings[6].t, 1.34f, 90f, 4.0f);
             AddOrbiter(rings[8].t, 3.05f, 22f, 1.0f);
 
-            BuildSparks();
+            // the avatar itself: a glowing entity made of particles (replaces the old spark sphere)
+            Entity = new GameObject("Entity").AddComponent<ZenEntity>();
+            Entity.transform.SetParent(transform, false);
+            Entity.transform.localScale = Vector3.one * 1.32f;
             BuildWave();
 
             focusTrack = ZenStyle.Show("FocusTrack", transform, ZenStyle.Circle(2.68f, 0.012f), glowLine, ZenStyle.Teal);
@@ -227,47 +232,6 @@ namespace Zen
             orbiters.Add(new Orbiter { t = r.transform, r = r, ring = ring, radius = radius, speed = speed, phase = phase });
         }
 
-        void BuildSparks()
-        {
-            const int n = 520;
-            var go = new GameObject("Sparks");
-            go.transform.SetParent(transform, false);
-            sparks = go.AddComponent<ParticleSystem>();
-            sparks.Stop(true, ParticleSystemStopBehavior.StopEmittingAndClear);
-            var main = sparks.main;
-            main.loop = false;
-            main.playOnAwake = false;
-            main.maxParticles = n;
-            main.simulationSpace = ParticleSystemSimulationSpace.Local;
-            main.startLifetime = 1e6f;
-            main.startSpeed = 0;
-            var emission = sparks.emission;
-            emission.enabled = false;
-            var shape = sparks.shape;
-            shape.enabled = false;
-            var renderer = go.GetComponent<ParticleSystemRenderer>();
-            renderer.sharedMaterial = ZenStyle.Glow(ZenStyle.Dot);
-            renderer.renderMode = ParticleSystemRenderMode.Billboard;
-            renderer.minParticleSize = 0;
-            renderer.maxParticleSize = 0.05f;
-
-            // points spread evenly over a sphere (a Fibonacci spiral)
-            basePoints = new Vector3[n];
-            points = new ParticleSystem.Particle[n];
-            float golden = Mathf.PI * (3 - Mathf.Sqrt(5));
-            for (int i = 0; i < n; i++)
-            {
-                float y = 1 - (i + 0.5f) / n * 2;
-                float r = Mathf.Sqrt(1 - y * y);
-                float a = golden * i;
-                basePoints[i] = new Vector3(Mathf.Cos(a) * r, y, Mathf.Sin(a) * r);
-                points[i].startLifetime = 1e6f;
-                points[i].remainingLifetime = 1e6f;
-                points[i].startSize = 0.03f;
-            }
-            sparks.Play();
-        }
-
         // ---- animation ---------------------------------------------------------------
         void Update()
         {
@@ -305,11 +269,12 @@ namespace Zen
             float beat = Mathf.Lerp(fakeBeat, heard, heard > 0.02f ? 0.85f : 0f);
 
             // the heart: a soft glow that breathes, with a white-hot middle
+            // (the entity's particles are the body now; the heart is only a soft light behind them)
             float heartSize = 1.55f + 0.35f * energy + 0.35f * beat * energy + pulse * 0.9f;
             heart.transform.localScale = Vector3.one * heartSize * 1.6f;
-            Tint(heart, color, (0.55f + 0.35f * energy) * flicker);
-            heartCore.transform.localScale = Vector3.one * (0.55f + 0.25f * beat * energy);
-            Tint(heartCore, Color.Lerp(color, Color.white, 0.75f), 0.35f + 0.4f * energy);
+            Tint(heart, color, (0.18f + 0.14f * energy) * flicker);
+            heartCore.transform.localScale = Vector3.one * (0.4f + 0.2f * beat * energy);
+            Tint(heartCore, Color.Lerp(color, Color.white, 0.75f), 0.08f + 0.1f * energy);
             Tint(haze, color, 0.06f + 0.06f * energy + pulse * 0.1f);
             Tint(flare, color, 0.05f + 0.12f * energy * beat + pulse * 0.25f);
 
@@ -329,7 +294,7 @@ namespace Zen
                 Tint(o.r, Color.Lerp(color, Color.white, 0.5f), 0.5f + 0.5f * energy);
             }
 
-            UpdateSparks(beat);
+            UpdateEntity();
             UpdateWave(dt);
             UpdateFocus(dt);
             // the whole core sways gently, so the tilted rings show their depth
@@ -337,36 +302,19 @@ namespace Zen
             heart.transform.rotation = heartCore.transform.rotation = haze.transform.rotation = flare.transform.rotation = Quaternion.identity;
         }
 
-        void UpdateSparks(float beat)
+        void UpdateEntity()
         {
-            if (sparks == null) return;
-            float radius = 0.92f + 0.12f * energy;
-            float swirl = State == "thinking" ? 1.6f : 0.25f;
-            var c = Color.Lerp(color, Color.white, 0.3f);
-            for (int i = 0; i < basePoints.Length; i++)
-            {
-                var p = basePoints[i];
-                // spin each latitude at a different speed when thinking
-                float twist = time * swirl * (0.6f + p.y * p.y);
-                float cs = Mathf.Cos(twist), sn = Mathf.Sin(twist);
-                p = new Vector3(p.x * cs - p.z * sn, p.y, p.x * sn + p.z * cs);
-
-                float wave = 0;
-                if (State == "speaking")
-                {
-                    // each latitude of the sphere listens to one frequency band: the voice becomes visible
-                    int band = Mathf.Clamp((int)((p.y + 1) * 0.5f * Bands.Length), 0, Bands.Length - 1);
-                    wave = Mathf.Sin(time * 11f - p.y * 6f) * 0.06f * beat + Bands[band] * 0.22f * Mathf.Abs(Mathf.Sin(time * 17f + i * 0.31f));
-                }
-                else if (State == "listening") wave = Mathf.Sin(time * 5f + i) * 0.04f + 0.08f * beat;
-                else wave = Mathf.Sin(time * 1.3f + i * 0.37f) * 0.02f;
-                points[i].position = p * (radius + wave + pulse * 0.25f);
-
-                float twinkle = 0.55f + 0.45f * Mathf.Sin(time * 3f + i * 12.9898f);
-                points[i].startColor = c.WithAlpha((0.25f + 0.6f * energy) * twinkle);
-                points[i].startSize = 0.022f + 0.02f * energy * twinkle;
-            }
-            sparks.SetParticles(points, points.Length);
+            if (Entity == null) return;
+            Entity.State = State;
+            Entity.Mood = color;
+            Entity.Energy = energy;
+            Entity.Voice = voiceSmooth;
+            Entity.Mic = micSmooth;
+            Entity.Arousal = Arousal;
+            Entity.Doubt = Mathf.Clamp01((0.7f - Confidence) / 0.5f);
+            Entity.Flicker = flicker;
+            Entity.Look = Look;
+            for (int i = 0; i < Bands.Length; i++) Entity.Bands[i] = Bands[i];
         }
 
         static readonly int ColorId = Shader.PropertyToID("_Color");

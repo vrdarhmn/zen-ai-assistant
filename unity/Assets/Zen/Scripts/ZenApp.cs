@@ -31,6 +31,13 @@ namespace Zen
         bool wasLinked, startedCore, quitting;
         float launchTime;
         Process coreProcess;
+        Camera cam;
+        // where the entity looks: your head (webcam eye contact) or else your mouse pointer
+        Vector2 gaze;
+        float gazeAt = -99, mouseMovedAt = -99;
+        Vector3 lastMouse;
+        bool eyesOn;
+        UnityEngine.UI.Text eyesLabel;
 
         [RuntimeInitializeOnLoadMethod(RuntimeInitializeLoadType.AfterSceneLoad)]
         static void Boot()
@@ -46,7 +53,7 @@ namespace Zen
             Application.runInBackground = true;
             launchTime = Time.realtimeSinceStartup;
 
-            var cam = SetUpCamera();
+            cam = SetUpCamera();
             core = new GameObject("HoloCore").AddComponent<HoloCore>();
             core.State = "offline";
             backdrop = new GameObject("Backdrop").AddComponent<Backdrop>();
@@ -72,6 +79,7 @@ namespace Zen
             lifeView.Core = core;
             lifeView.Post = post;
             lifeView.Command = SendCommand;
+            BuildEyesButton();
             hud.CompleteTask += index => link.SendRaw($"{{\"type\":\"complete_task\",\"index\":{index}}}");
             hud.SetLinked(false);
             hud.AddMessage("zen", "Interface online. Connecting to my core…");
@@ -122,11 +130,41 @@ namespace Zen
             for (int i = 0; i < bands.Length; i++)   // the voice spectrum fades out when it stops arriving
                 core.Bands[i] = fresh ? bands[i] : Mathf.MoveTowards(core.Bands[i], 0, Time.deltaTime * 3);
             hud.PalaceMode = palace.Active;
+            core.Look = LookTarget();
 
             if (Input.GetKeyDown(KeyCode.F11)) Screen.fullScreen = !Screen.fullScreen;
             if (Input.GetKeyDown(KeyCode.M) && !hud.InputFocused) palace.Toggle();
             bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
             if (ctrl && Input.GetKeyDown(KeyCode.Space)) StartListening();
+        }
+
+        /// <summary>The EYES button next to WHY?: turns webcam eye contact on or off.</summary>
+        void BuildEyesButton()
+        {
+            var button = Hud.Button(hud.Conversation, "EYES · MOUSE", ZenStyle.Teal, 12);
+            Hud.Place((RectTransform)button.transform, new Vector2(1, 1), new Vector2(1, 1), new Vector2(1, 1), new Vector2(-134, -10), new Vector2(112, 24));
+            eyesLabel = button.GetComponentInChildren<UnityEngine.UI.Text>();
+            button.onClick.AddListener(() => SendCommand(eyesOn ? "eye contact off" : "eye contact on"));
+        }
+
+        /// <summary>
+        /// Where the entity's nucleus looks, -1..1 across the screen. With eye contact on it
+        /// follows your head; otherwise it follows your mouse, and when the mouse rests it
+        /// looks straight at you with a slow, idle glance around.
+        /// </summary>
+        Vector2 LookTarget()
+        {
+            if (eyesOn && Time.time - gazeAt < 2f) return gaze;
+            var m = Input.mousePosition;
+            if ((m - lastMouse).sqrMagnitude > 4)
+            {
+                lastMouse = m;
+                mouseMovedAt = Time.time;
+            }
+            if (Time.time - mouseMovedAt > 8f || palace.Active)
+                return new Vector2(Mathf.Sin(Time.time * 0.23f) * 0.16f, Mathf.Sin(Time.time * 0.31f + 1f) * 0.09f);
+            var c = cam.WorldToScreenPoint(core.transform.position);
+            return Vector2.ClampMagnitude(new Vector2((m.x - c.x) / (Screen.width * 0.5f), (m.y - c.y) / (Screen.height * 0.5f)) * 1.5f, 1f);
         }
 
         void Handle(Dictionary<string, object> msg)
@@ -150,6 +188,20 @@ namespace Zen
                     if (msg.TryGetValue("bands", out var b) && b is List<object> list)
                         for (int i = 0; i < list.Count && i < bands.Length; i++)
                             bands[i] = list[i] is double d ? (float)d : 0;
+                    break;
+                case "gaze":       // eye contact: where your head is, seen through the webcam
+                    if (data is Dictionary<string, object> gz)
+                    {
+                        gaze = gz.Bool("seen") ? new Vector2((float)gz.Num("x"), (float)gz.Num("y")) : Vector2.zero;
+                        gazeAt = Time.time;
+                    }
+                    break;
+                case "eyes":
+                    if (data is Dictionary<string, object> ey)
+                    {
+                        eyesOn = ey.Bool("on");
+                        if (eyesLabel != null) eyesLabel.text = eyesOn ? "EYES · YOU" : "EYES · MOUSE";
+                    }
                     break;
                 case "emotion":
                     if (data is Dictionary<string, object> e)
