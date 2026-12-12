@@ -8,7 +8,7 @@ Created by **Warda Rehman**.
 
 ## What makes it different
 - **It sees.** Claude can look at your screen ("explain this error", "summarise this page") or through the webcam ("what am I holding?").
-- **It acts.** Claude can call any of the 90 skills (and search the web) to get things done, not just talk about them.
+- **It acts.** Claude can call any of the 91 skills (and search the web) to get things done, not just talk about them.
 - **It's fast.** Common commands are matched instantly and for free. Claude's answers are spoken sentence by sentence as they stream in, and phrases Zen has said before play instantly from a cache.
 - **It's hands-free.** Say "Hey Zen", then ask follow-ups without the wake word. The wake word runs offline, and saying "Zen" also interrupts it.
 - **It remembers.** Long-term memories, reminders and alarms that survive restarts, focus-time tracking, and routines you create just by asking.
@@ -91,7 +91,11 @@ All offline and free (`life.py`):
 - **Work mode.** "Start work mode": focus music, quiet mode and a 25-minute focus session.
 ## The Unity frontend
 `unity/` is a Unity 6 project that gives Zen a futuristic 3D interface:
-- **A holographic core** that reacts to Zen's real voice and to your microphone. It's built from tilted rings, a cloud of 520 sparks, orbiting lights, a clock face and a ring of 120 waveform bars. It turns teal when listening, amber and swirling when thinking, and ripples with the voice when speaking.
+- **A living avatar instead of a face:** a glowing entity made of about 14,000 particles, all moved on the graphics card. Calm swirls flow around it when it's idle. While it reasons, it pulls into a tight, fast three-armed spiral. When it finds an answer, it bursts into a bloom of light.
+  - **Lip-sync without a face:** the spectrum of Zen's voice (8 frequency bands) reaches every particle, so the body pulses with each sound it says.
+  - **Emotions:** the colour blends with the mood of each reply. When Zen isn't sure, particles blink out and jitter, so it literally flickers.
+  - **Eye contact:** a bright nucleus looks at you. By default it follows your mouse pointer, and when the mouse rests it looks straight at you. Say "eye contact on" (or click **EYES**) and Zen uses your webcam with Google's MediaPipe face detector to follow your head around the room. Only the position of your face is used: frames are never saved or sent anywhere. "Eye contact off" closes the camera.
+- **A holographic frame around it** that reacts to Zen's real voice and to your microphone: tilted rings, orbiting lights, a clock face and a ring of 120 waveform bars. It turns teal when listening and amber when thinking.
 - **Bloom post-processing:** bright parts spill soft light, with a faint colour fringe towards the edges and a split-second glitch whenever Zen changes state.
 - **A boot sequence**, then panels that fade in one by one, with scanning lines sweeping across them.
 - **Live system telemetry:** CPU, memory, battery and disk meters, a one-minute CPU graph, network speed, and a process monitor showing the five busiest programs.
@@ -103,7 +107,7 @@ All offline and free (`life.py`):
 - **A 3D memory palace** (Memory Palace button, the **M** key, or "show my memory palace"): every memory and note is a star. Related ones form constellations, older ones drift further out and dim, important ones glow brighter. Drag to orbit, scroll to zoom, hover to read. When Zen uses a memory to answer you, the camera flies to that star and a beam of light links it to the core. "Show me everything about my startup" flies you through those memories in date order.
 - **A world that follows yours:** the scene changes with the real time of day (stars at night) and the weather outside (rain, snow, fog, lightning).
 - **A focus garden:** a glowing tree that grows each time you finish a task, and droops and turns amber while old tasks sit waiting.
-Everything is generated in code (two small glow shaders, no image files). Unity talks to Python through `bridge.py` over a local connection (`127.0.0.1:47800`) that nothing outside your laptop can reach.
+Everything is generated in code (a few small shaders, no image files). Unity talks to Python through `bridge.py` over a local connection (`127.0.0.1:47800`) that nothing outside your laptop can reach.
 
 **Build it once:** open `unity/` in Unity Hub (Unity 6000.3), then choose the menu **Zen → Build Windows App**. This creates `unity/Build/Zen.exe`. From then on, `Start Zen.bat` / `python zen.py` opens the Unity frontend. Opening `Zen.exe` directly also starts Zen's Python core. Closing the window closes Zen. F11 toggles full screen.
 
@@ -121,7 +125,7 @@ Other options:
 ```bash
 python -m unittest discover tests -v
 ```
-54 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, and Claude's tool loop (using a fake Claude, so no API cost).
+59 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, eye contact (with a fake camera; the real webcam is never opened), and Claude's tool loop (using a fake Claude, so no API cost).
 
 ## Project structure
 | File | Purpose |
@@ -133,8 +137,9 @@ python -m unittest discover tests -v
 | `voice.py` | Neural voice with streaming, parallel synthesis and a phrase cache |
 | `listener.py` | Always-open microphone, wake word, speech to text |
 | `router.py` | Matches spoken commands to skills instantly |
-| `skills.py` | All 90 skills, also offered to Claude as tools |
+| `skills.py` | All 91 skills, also offered to Claude as tools |
 | `life.py` | Life and trust tools: predictions, rulebook, forgetting, incognito, time capsules, people, anniversaries, interrupt budget |
+| `eyes.py` | Eye contact: the webcam and MediaPipe find your head so the avatar looks at you (only when you turn it on) |
 | `mind.py` | Free, offline "thinking" for the frontend: the mood of a reply, the 3D memory map, related memories |
 | `brain.py` | Claude: streaming answers, tool use, vision, web search, error handling |
 | `tests/` | Offline tests |
