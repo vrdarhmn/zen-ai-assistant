@@ -290,8 +290,16 @@ def main():
     parser.add_argument("--text", action="store_true", help="type instead of speaking")
     parser.add_argument("--mute", action="store_true", help="print replies without speaking them")
     parser.add_argument("--no-wake", action="store_true", help="no 'Hey Zen' needed")
+    parser.add_argument("--classic", action="store_true", help="use the simple built-in HUD, not the Unity one")
+    parser.add_argument("--core", action="store_true",
+                        help="run only Zen's core for the Unity frontend (e.g. while it runs in the Unity Editor)")
     args = parser.parse_args()
     options = dict(text_mode=args.text, mute=args.mute, wake_word=not args.no_wake)
+    if args.core or (not args.console and not args.classic):
+        import bridge
+        if args.core or os.path.exists(bridge.UNITY_APP):
+            bridge.run(open_app=not args.core, **options)
+            return
     if not args.console:
         try:
             import hud

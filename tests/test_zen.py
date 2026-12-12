@@ -333,3 +333,25 @@ class TestHelpers(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class TestBridge(unittest.TestCase):
+    """The local link the Unity frontend talks to."""
+
+    def test_commands_in_and_events_out(self):
+        import json
+        import socket
+        import bridge
+        b = bridge.Bridge(port=0)  # any free port
+        import threading
+        threading.Thread(target=b._accept_loop, daemon=True).start()
+        b.send("state", "idle")                   # sent before the app connects...
+        c = socket.create_connection(("127.0.0.1", b.port), timeout=3)
+        f = c.makefile("rb")
+        self.assertEqual(json.loads(f.readline()), {"type": "state", "data": "idle"})  # ...replayed on connect
+        b.send("zen", "Hello")
+        self.assertEqual(json.loads(f.readline()), {"type": "zen", "data": "Hello"})
+        c.sendall(b'{"type": "command", "text": " study mode "}\nnot json\n')
+        self.assertEqual(b.inbox.get(timeout=3), "study mode")
+        c.close()
+        b.server.close()
