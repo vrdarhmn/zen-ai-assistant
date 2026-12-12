@@ -45,6 +45,10 @@ _client = None
 _history = []
 
 
+NOT_SIGNED_IN = ("I can't reach my brain because I'm not signed in to Claude yet. "
+                 "Please run ant auth login, or add your Anthropic API key to the dot env file.")
+
+
 def _get_client():
     global _client
     if _client is None:
@@ -135,8 +139,11 @@ def ask(prompt, on_tool=None, on_text=None):
                 return _fail(answered, "Sorry, something went wrong with my answer. Please try again.")
             continue
         except anthropic.AuthenticationError:
-            return _fail(answered, "I can't reach my brain because I'm not signed in. "
-                         "Please run ant auth login, or add your Anthropic API key to the dot env file.")
+            return _fail(answered, NOT_SIGNED_IN)
+        except TypeError as e:  # the SDK found no key or sign-in at all
+            if "authentication" not in str(e).lower():
+                raise
+            return _fail(answered, NOT_SIGNED_IN)
         except anthropic.RateLimitError:
             return _fail(answered, "I'm getting too many requests right now. Please try again in a minute.")
         except anthropic.APIStatusError as e:
