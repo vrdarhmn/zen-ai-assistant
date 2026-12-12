@@ -8,7 +8,7 @@ Created by **Warda Rehman**.
 
 ## What makes it different
 - **It sees.** Claude can look at your screen ("explain this error", "summarise this page") or through the webcam ("what am I holding?").
-- **It acts.** Claude can call any of the 71 skills (and search the web) to get things done, not just talk about them.
+- **It acts.** Claude can call any of the 75 skills (and search the web) to get things done, not just talk about them.
 - **It's fast.** Common commands are matched instantly and for free. Claude's answers are spoken sentence by sentence as they stream in, and phrases Zen has said before play instantly from a cache.
 - **It's hands-free.** Say "Hey Zen", then ask follow-ups without the wake word. The wake word runs offline, and saying "Zen" also interrupts it.
 - **It remembers.** Long-term memories, reminders and alarms that survive restarts, focus-time tracking, and routines you create just by asking.
@@ -86,6 +86,11 @@ Optional settings for `.env`: `ZEN_VOICE_NAME` (any edge-tts voice, default `en-
 - **Your day:** clock, date and weather; a to-do list where you click a task to tick it off; reminders; and a focus-session countdown, plus a ring around the core that empties as the session runs down.
 - **The conversation:** Zen's replies type themselves out. The command bar suggests matching skills as you type (Tab completes). Use **MIC** or **Ctrl+Space** to talk without saying "Hey Zen", and **Stop** to interrupt.
 - **Pop-up notifications** when a reminder or timer goes off.
+- **Emotions you can see:** Zen reads the mood of its own replies. The core warms up and grows livelier when the news is good, cools to violet when it's bad, and flickers when Zen isn't sure of its answer. The readout shows the mood and how confident Zen is.
+- **Watch it think:** words from your request float up as embers while Zen works, and each tool shows up as an object: a probe streaks off for a web search, a glowing card flies in when it reads a memory or document.
+- **A 3D memory palace** (Memory Palace button, the **M** key, or "show my memory palace"): every memory and note is a star. Related ones form constellations, older ones drift further out and dim, important ones glow brighter. Drag to orbit, scroll to zoom, hover to read. When Zen uses a memory to answer you, the camera flies to that star and a beam of light links it to the core. "Show me everything about my startup" flies you through those memories in date order.
+- **A world that follows yours:** the scene changes with the real time of day (stars at night) and the weather outside (rain, snow, fog, lightning).
+- **A focus garden:** a glowing tree that grows each time you finish a task, and droops and turns amber while old tasks sit waiting.
 Everything is generated in code (two small glow shaders, no image files). Unity talks to Python through `bridge.py` over a local connection (`127.0.0.1:47800`) that nothing outside your laptop can reach.
 
 **Build it once:** open `unity/` in Unity Hub (Unity 6000.3), then choose the menu **Zen → Build Windows App**. This creates `unity/Build/Zen.exe`. From then on, `Start Zen.bat` / `python zen.py` opens the Unity frontend. Opening `Zen.exe` directly also starts Zen's Python core. Closing the window closes Zen. F11 toggles full screen.
@@ -104,7 +109,7 @@ Other options:
 ```bash
 python -m unittest discover tests -v
 ```
-31 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, and Claude's tool loop (using a fake Claude, so no API cost).
+41 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, and Claude's tool loop (using a fake Claude, so no API cost).
 
 ## Project structure
 | File | Purpose |
@@ -116,7 +121,8 @@ python -m unittest discover tests -v
 | `voice.py` | Neural voice with streaming, parallel synthesis and a phrase cache |
 | `listener.py` | Always-open microphone, wake word, speech to text |
 | `router.py` | Matches spoken commands to skills instantly |
-| `skills.py` | All 71 skills, also offered to Claude as tools |
+| `skills.py` | All 75 skills, also offered to Claude as tools |
+| `mind.py` | Free, offline "thinking" for the frontend: the mood of a reply, the 3D memory map, related memories |
 | `brain.py` | Claude: streaming answers, tool use, vision, web search, error handling |
 | `tests/` | Offline tests |
 | `data/` | Your tasks, notes, memories, routines, reminders, focus log, contacts, screenshots and voice cache (git-ignored, stays on your PC) |
