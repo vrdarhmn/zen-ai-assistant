@@ -20,6 +20,8 @@ namespace Zen
         ZenLink link;
         HoloCore core;
         Hud hud;
+        ZenPost post;
+        float voiceLevel, micLevel, levelAt;
         string state = "starting";
         bool wasLinked, startedCore, quitting;
         float launchTime;
@@ -39,22 +41,24 @@ namespace Zen
             Application.runInBackground = true;
             launchTime = Time.realtimeSinceStartup;
 
-            SetUpCamera();
+            var cam = SetUpCamera();
             core = new GameObject("HoloCore").AddComponent<HoloCore>();
             core.State = "offline";
             var backdrop = new GameObject("Backdrop").AddComponent<Backdrop>();
             backdrop.Core = core;
             hud = new GameObject("Interface").AddComponent<Hud>();
-            hud.Build();
+            hud.Build(cam);
             hud.Command += SendCommand;
             hud.Stop += () => link.Send("stop");
+            hud.Listen += StartListening;
+            hud.CompleteTask += index => link.SendRaw($"{{\"type\":\"complete_task\",\"index\":{index}}}");
             hud.SetLinked(false);
             hud.AddMessage("zen", "Interface online. Connecting to my core…");
 
             link = new ZenLink();
         }
 
-        void SetUpCamera()
+        Camera SetUpCamera()
         {
             foreach (var old in FindObjectsByType<Camera>(FindObjectsSortMode.None)) Destroy(old.gameObject);
             var cam = new GameObject("Camera").AddComponent<Camera>();
@@ -64,11 +68,13 @@ namespace Zen
             cam.fieldOfView = 38;
             cam.nearClipPlane = 0.1f;
             cam.farClipPlane = 200;
-            cam.allowHDR = false;
+            cam.allowHDR = true;     // glows can be brighter than white, so the bloom has something to catch
             cam.allowMSAA = true;
+            post = cam.gameObject.AddComponent<ZenPost>();
             // the camera sits a little low so the core floats in the upper middle,
             // above the conversation panel
-            cam.transform.position = new Vector3(0, -2.0f, -15.2f);
+            cam.transform.position = new Vector3(0, -2.25f, -16.8f);
+            return cam;
         }
 
         void Start() => hud.FocusInput();
@@ -88,8 +94,14 @@ namespace Zen
 
             core.State = linked ? state : "offline";
             core.Level = hud.Typing ? 1 : 0;
+            bool fresh = Time.time - levelAt < 0.3f;   // levels stop arriving when it's quiet
+            core.Voice = fresh ? voiceLevel : 0;
+            core.Mic = fresh ? micLevel : 0;
+            core.FocusProgress = hud.FocusProgress;
 
             if (Input.GetKeyDown(KeyCode.F11)) Screen.fullScreen = !Screen.fullScreen;
+            bool ctrl = Input.GetKey(KeyCode.LeftControl) || Input.GetKey(KeyCode.RightControl);
+            if (ctrl && Input.GetKeyDown(KeyCode.Space)) StartListening();
         }
 
         void Handle(Dictionary<string, object> msg)
@@ -99,8 +111,28 @@ namespace Zen
             switch (type)
             {
                 case "state":
-                    state = data as string ?? "idle";
+                    string next = data as string ?? "idle";
+                    if (next != state) post.Glitch(next == "thinking" || next == "listening" ? 0.6f : 0.35f);
+                    state = next;
                     hud.SetState(state);
+                    break;
+                case "level":
+                    voiceLevel = (float)msg.Num("voice");
+                    micLevel = (float)msg.Num("mic");
+                    levelAt = Time.time;
+                    break;
+                case "procs":
+                    hud.SetProcesses(data as List<object>);
+                    break;
+                case "focus":
+                    hud.SetFocus(data as Dictionary<string, object>);
+                    break;
+                case "skills":
+                    hud.SetSkills(data as List<object>);
+                    break;
+                case "notify":
+                    hud.Notify(data as string);
+                    post.Glitch(1f);
                     break;
                 case "you":
                 case "zen":
@@ -141,6 +173,13 @@ namespace Zen
                 return;
             }
             link.Send("command", text);
+        }
+
+        void StartListening()
+        {
+            if (!link.Connected) return;
+            link.Send("listen");
+            post.Glitch(0.5f);
         }
 
         /// <summary>Start Python Zen (zen.py --core) from the project folder, once.</summary>
