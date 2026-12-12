@@ -65,7 +65,9 @@ Optional: copy `.env.example` to `.env` to add your own news or weather keys, a 
 ## Run
 Double-click **Start Zen.bat**, or:
 ```bash
-python zen.py              # the HUD window, with voice
+python zen.py              # the Unity frontend if it's built, otherwise the simple HUD window
+python zen.py --classic    # always use the simple HUD window
+python zen.py --core       # only Zen's core, for the Unity frontend running in the Unity Editor
 python zen.py --console    # in the terminal, no window
 python zen.py --text       # type instead of talking
 python zen.py --mute       # don't speak replies
@@ -75,6 +77,18 @@ Say "bye" to stop, "stop" to cut Zen off. To see every skill: `python skills.py`
 
 Optional settings for `.env`: `ZEN_VOICE_NAME` (any edge-tts voice, default `en-GB-RyanNeural`), `ZEN_VOICE_RATE` (-10 to 10), `ZEN_NEURAL_VOICE=off` (use the Windows voice), `ZEN_WAKE_THRESHOLD` (custom wake-word models only: 0 to 1, default 0.5; lower is more sensitive), `ZEN_SPOTTER_MODEL` (folder of a different Vosk model), `ZEN_LANGUAGE` (speech recognition language, default `en-IN`).
 
+## The Unity frontend
+`unity/` is a Unity 6 project that gives Zen a futuristic 3D interface:
+- **A holographic core** that reacts to Zen's state. It's built from tilted rings, a cloud of 520 sparks, orbiting lights and a clock face. It turns teal when listening, amber and swirling when thinking, and ripples when speaking.
+- **A grid floor** that drifts towards you through rising dust.
+- **Panels** for live system telemetry (CPU, memory, battery, disk, network, a CPU history graph), weather, quick-command buttons, the clock, your to-do list, and reminders with focus time.
+- **A conversation log** that types Zen's replies out, plus a command bar with Send and Stop.
+
+Everything is generated in code (two small glow shaders, no image files). Unity talks to Python through `bridge.py` over a local connection (`127.0.0.1:47800`) that nothing outside your laptop can reach.
+
+**Build it once:** open `unity/` in Unity Hub (Unity 6000.3), then choose the menu **Zen → Build Windows App**. This creates `unity/Build/Zen.exe`. From then on, `Start Zen.bat` / `python zen.py` opens the Unity frontend. Opening `Zen.exe` directly also starts Zen's Python core. Closing the window closes Zen. F11 toggles full screen.
+
+To work on the frontend inside the Unity Editor, run `python zen.py --core` and press Play.
 ## The "Hey Zen" wake word
 Zen listens for its name **offline, on your laptop**. A small [Vosk](https://alphacephei.com/vosk/) speech model (about 40 MB, downloaded automatically the first time Zen starts) listens only for "Zen". It also knows a list of soundalike words such as "seven", "then", "Jen" and "zinc", so those don't wake it by mistake. Nothing you say leaves the computer until you say the name. Only that one sentence is then sent to speech recognition, so "Hey Zen, what's the time?" works in one breath. Saying "Zen" while it's talking interrupts it.
 
@@ -83,17 +97,20 @@ In tests with four different neural voices, it woke for every "Hey Zen" and igno
 Other options:
 - **Custom model.** Train an [openWakeWord](https://github.com/dscripka/openWakeWord) model for "hey zen" with its free automatic training notebook (synthetic voices, no recordings needed) and save it as `models/hey_zen.onnx`. Zen uses it instead of the spotter.
 - **Online fallback.** If the offline model can't be downloaded, Zen sends each phrase to Google's speech service and wakes when it contains "Zen".
+
 ## Tests
 ```bash
 python -m unittest discover tests -v
 ```
-30 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, and Claude's tool loop (using a fake Claude, so no API cost).
+31 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, and Claude's tool loop (using a fake Claude, so no API cost).
 
 ## Project structure
 | File | Purpose |
 |---|---|
 | `zen.py` | The assistant loop: wake word, commands, follow-ups, interruptions, confirmations |
-| `hud.py` | The animated desktop window |
+| `hud.py` | The simple built-in HUD window (tkinter) |
+| `bridge.py` | The local link that streams Zen's state to the Unity frontend and takes commands back |
+| `unity/` | The futuristic Unity 6 frontend (holographic core, telemetry panels, conversation) |
 | `voice.py` | Neural voice with streaming, parallel synthesis and a phrase cache |
 | `listener.py` | Always-open microphone, wake word, speech to text |
 | `router.py` | Matches spoken commands to skills instantly |
