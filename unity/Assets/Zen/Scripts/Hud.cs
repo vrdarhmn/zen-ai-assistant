@@ -21,6 +21,21 @@ namespace Zen
         public event Action Stop;
         public event Action Listen;
         public event Action<int> CompleteTask;   // 1 = first task
+        public event Action Palace;              // the MEMORY PALACE button
+
+        /// <summary>The HUD canvas, so other views can draw into it.</summary>
+        public RectTransform Root => root;
+        public bool InputFocused => input != null && input.isFocused;
+        public GardenView Garden { get; private set; }
+
+        /// <summary>When the memory palace is open, the side panels fade back so the stars have the stage.</summary>
+        public bool PalaceMode { get; set; }
+        float palaceFade;
+        readonly List<CanvasGroup> dimmable = new List<CanvasGroup>();
+        Text moodLabel;
+        CanvasGroup stateGroup;
+        string moodName = "";
+        float confidence = -1;
 
         const float RefW = 1920, RefH = 1080, Side = 410, Margin = 34, Top = 78;
         const float BootTime = 2.4f;
@@ -183,7 +198,7 @@ namespace Zen
 
             var quick = Panel(col, "03", "QUICK COMMANDS", -672, 274, 0.3f);
             string[] commands = { "Good morning", "Study mode", "What's on my screen?", "Weather",
-                                  "Tell me a joke", "Start a focus session", "Battery status", "Latest news" };
+                                  "Tell me a joke", "Start a focus session", "Memory palace", "Latest news" };
             for (int i = 0; i < commands.Length; i++)
             {
                 int r = i / 2, c = i % 2;
@@ -194,7 +209,8 @@ namespace Zen
                 rt.anchoredPosition = new Vector2(c == 0 ? 20 : 6, -54 - r * 52);
                 rt.sizeDelta = new Vector2((Side - 52) / 2f, 42);
                 string cmd = commands[i];
-                chip.onClick.AddListener(() => Command?.Invoke(cmd));
+                if (cmd == "Memory palace") chip.onClick.AddListener(() => Palace?.Invoke());   // opens right here, no round trip
+                else chip.onClick.AddListener(() => Command?.Invoke(cmd));
             }
         }
 
@@ -219,8 +235,20 @@ namespace Zen
             Place(tasksEmpty.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0, 1), new Vector2(22, -54), new Vector2(-44, 30));
             for (int i = 0; i < 8; i++) taskRows.Add(TaskRowAt(todo, i));
 
-            var rem = Panel(col, "06", "REMINDERS · FOCUS", -636, 310, 0.35f);
+            var rem = Panel(col, "06", "REMINDERS · FOCUS · GARDEN", -636, 310, 0.35f);
             reminders = Body(rem, "", 16);
+            reminders.rectTransform.offsetMax = new Vector2(-170, reminders.rectTransform.offsetMax.y);
+            var plot = Rect("GardenPlot", rem);
+            Place(plot, new Vector2(1, 0), new Vector2(1, 1), new Vector2(1, 0), new Vector2(-14, 12), new Vector2(170, -60));
+            Garden = GardenView.Create(plot);
+            Stretch((RectTransform)Garden.transform);
+        }
+
+        /// <summary>The emotion engine's read of Zen's own reply.</summary>
+        public void SetMood(string name, float conf)
+        {
+            moodName = name ?? "";
+            confidence = conf;
         }
 
         void BuildConversation()
@@ -322,12 +350,15 @@ namespace Zen
             var box = Rect("State", root);
             Place(box, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0, Margin + 70 + 318 + 12), new Vector2(760, 62));
             Group(box, 0.2f);
+            stateGroup = box.GetComponent<CanvasGroup>();
             stateLabel = Label(box, "", 24, ZenStyle.Cyan, TextAnchor.UpperCenter, FontStyle.Bold);
             Place(stateLabel.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0.5f, 1), Vector2.zero, new Vector2(0, 34));
             stateSub = Label(box, "", 14, ZenStyle.Dim, TextAnchor.UpperCenter);
             Place(stateSub.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0.5f, 1), new Vector2(0, -34), new Vector2(0, 22));
             stateLine = Img("Line", box, ZenStyle.Cyan);
             Place(stateLine.rectTransform, new Vector2(0.5f, 0), new Vector2(0.5f, 0), new Vector2(0.5f, 0), Vector2.zero, new Vector2(160, 2));
+            moodLabel = Label(box, "", 12, ZenStyle.Dim, TextAnchor.LowerCenter, FontStyle.Bold);
+            Place(moodLabel.rectTransform, new Vector2(0, 1), new Vector2(1, 1), new Vector2(0.5f, 0), new Vector2(0, 4), new Vector2(0, 18));
         }
 
         void BuildToast()
@@ -622,6 +653,24 @@ namespace Zen
             stateLine.color = mood.WithAlpha(0.7f);
             stateLine.rectTransform.sizeDelta = new Vector2(120 + 60 * Mathf.Sin(Time.time * 2.2f), 2);
             linkDot.color = (linked ? ZenStyle.Green : ZenStyle.Red).WithAlpha(0.55f + 0.45f * Mathf.Sin(Time.time * 4));
+            moodLabel.text = linked && moodName.Length > 0
+                ? $"MOOD  {moodName.ToUpperInvariant()}" + (confidence >= 0 ? $"   ·   CONFIDENCE  {confidence * 100:0}%" : "")
+                : "";
+            moodLabel.color = (confidence >= 0 && confidence < 0.5f ? ZenStyle.Amber : ZenStyle.Dim).WithAlpha(0.9f);
+
+            // palace mode: side panels slide back and fade so the memories have the stage
+            palaceFade = Mathf.MoveTowards(palaceFade, PalaceMode ? 1 : 0, dt * 3f);
+            foreach (var g in dimmable)
+            {
+                g.alpha = 1 - palaceFade * 0.88f;
+                g.blocksRaycasts = palaceFade < 0.5f;
+            }
+            if (dimmable.Count == 2)
+            {
+                float push = palaceFade * palaceFade * 60;
+                ((RectTransform)dimmable[0].transform).anchoredPosition = new Vector2(Margin - push, -(Top + 22));
+                ((RectTransform)dimmable[1].transform).anchoredPosition = new Vector2(-Margin + push, -(Top + 22));
+            }
 
             foreach (var kv in meters) AnimateMeter(kv.Key, kv.Value, dt);
             for (int i = 0; i < history.Length; i++)
@@ -646,6 +695,7 @@ namespace Zen
             if (boot.alpha <= 0 && boot.gameObject.activeSelf) boot.gameObject.SetActive(false);
             for (int i = 0; i < intro.Count; i++)
                 intro[i].alpha = Mathf.Clamp01((age - BootTime + 0.3f - intro[i].GetComponent<IntroDelay>().Delay) * 2.5f);
+            stateGroup.alpha *= 1 - palaceFade;   // the core's readout has nothing to label in the palace
 
             // scanning lines sweep down each panel now and then
             for (int i = 0; i < scanners.Count; i++)
@@ -710,6 +760,7 @@ namespace Zen
             col.pivot = new Vector2(side, 1);
             col.sizeDelta = new Vector2(Side, -(Top + 22 + Margin));
             col.anchoredPosition = new Vector2(x, -(Top + 22));
+            dimmable.Add(col.gameObject.AddComponent<CanvasGroup>());
             return col;
         }
 
