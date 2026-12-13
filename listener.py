@@ -175,6 +175,9 @@ def download_spotter(model_dir=SPOTTER_MODEL, url=SPOTTER_URL):
             os.remove(zip_path)
 
 
+MIN_ENERGY = 80   # quietest loudness counted as speech (a normal voice is in the hundreds or thousands)
+
+
 class Listener:
     def __init__(self, use_wake_word=True):
         import speech_recognition as sr
@@ -188,6 +191,7 @@ class Listener:
         self.mic.__enter__()  # keep the microphone open: no start-up delay per command
         print("(Calibrating the microphone, please stay quiet for a second...)")
         self.recognizer.adjust_for_ambient_noise(self.mic, duration=0.8)
+        self.unclear = False   # the last hear() caught speech but no words could be made out
         self.wake_model = self.spotter = None
         self.level = 0.0   # microphone loudness while waiting for the wake word, 0..1
         if use_wake_word:
@@ -231,6 +235,7 @@ class Listener:
         samples = array.array("h", frame)[::8]
         self.level = min(1.0, (sum(x * x for x in samples) / max(1, len(samples))) ** 0.5 / 4000)
         self._watch_silence(frame)
+        self._follow_microphone()
         if self.spotter:
             return self.spotter.feed(frame)
         import numpy as np
@@ -284,12 +289,54 @@ class Listener:
 
     on_mic_problem = None   # callback(message, quiet=False), set by Zen to show (and say) it
 
-    def _reopen_mic(self):
+    CHECK_DEVICE_EVERY = 2.0   # seconds between "is Windows still using the same microphone?"
+
+    def _follow_microphone(self):
+        """A headset plugged in or out: listen on the microphone Windows uses now."""
+        now = time.monotonic()
+        if now - getattr(self, "_device_checked", 0.0) < self.CHECK_DEVICE_EVERY:
+            return
+        self._device_checked = now
+        try:
+            import audio_devices
+            current = audio_devices.microphone_id()
+        except Exception:
+            return
+        if not current:
+            return
+        known = getattr(self, "_mic_device", None)
+        self._mic_device = current
+        if known and current != known:
+            voice_log("Windows switched microphones; following it")
+            self._reopen_mic(switch=True)
+
+    def _reopen_mic(self, switch=False):
+        # PortAudio reads the device list only when nothing has it open, so to reach a *new* default
+        # microphone the old one must close first. Otherwise open the new one first and keep the old
+        # one if that fails.
+        if switch:
+            try:
+                self.mic.__exit__(None, None, None)
+            except Exception:
+                pass
         try:
             fresh = self.sr.Microphone(sample_rate=RATE, chunk_size=FRAME)   # the current default device
             fresh.__enter__()
         except Exception as e:   # keep the old one rather than none at all
             print(f"(Couldn't reopen the microphone: {e})")
+            if switch:   # the old one is closed: get it back
+                try:
+                    self.mic.__enter__()
+                except Exception:
+                    pass
+            return
+        if switch:
+            self.mic = fresh
+            try:   # a new microphone has its own background hiss
+                self.recognizer.adjust_for_ambient_noise(self.mic, duration=0.5)
+            except Exception:
+                pass
+            print("(Switched to the microphone Windows is using now.)")
             return
         old, self.mic = self.mic, fresh
         try:
@@ -337,6 +384,10 @@ class Listener:
     # ---- speech to text ---------------------------------------------------------
     def hear(self, timeout=8, limit=25):
         """Listen for one phrase and return it as text ("" if nothing understood)."""
+        self.unclear = False
+        # Noise-suppressed mics calibrate to 0 in a quiet room; at 0 any hiss (e.g. from a headset)
+        # would count as speech and the listening would never end. Keep a small floor.
+        self.recognizer.energy_threshold = max(self.recognizer.energy_threshold, MIN_ENERGY)
         try:
             audio = self.recognizer.listen(self.mic, timeout=timeout, phrase_time_limit=limit)
         except self.sr.WaitTimeoutError:
@@ -344,6 +395,7 @@ class Listener:
             return ""
         text = self._transcribe(audio)
         voice_log(f"heard {len(audio.frame_data) / (2 * RATE):.1f}s of speech -> {text!r}")
+        self.unclear = not text
         return text
 
     def _transcribe(self, audio):

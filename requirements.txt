@@ -9,6 +9,7 @@ sympy              # maths
 edge-tts           # natural neural voice (falls back to the Windows voice)
 miniaudio          # low-latency audio playback
 comtypes           # Windows voice (fallback)
+pycaw              # follow the speaker/microphone Windows is using (headset plugged in)
 vosk               # offline "Hey Zen" name spotter
 openwakeword       # optional custom wake-word model
 

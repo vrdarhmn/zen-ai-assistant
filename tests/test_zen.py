@@ -1383,3 +1383,67 @@ class TestOfflineBrain(unittest.TestCase):
             else:
                 os.environ["GEMINI_API_KEY"] = key
             brain.reset()
+
+
+class TestAttentive(unittest.TestCase):
+    """Round 7: Urdu yes/no, sound-alike contact names, following a plugged-in headset, re-asking."""
+
+    def test_yes_and_no_in_english_and_urdu(self):
+        import zen
+        for yes in ["yes", "haan ji", "theek hai bhej do", "kar do na", "send this message to Warda", "ہاں"]:
+            self.assertTrue(zen.is_yes(yes), yes)
+        for no in ["no", "nahi", "don't send it", "why did you cancel", "", "maybe later", "not now"]:
+            self.assertFalse(zen.is_yes(no), no)
+
+    def test_contact_names_match_how_they_sound(self):
+        contacts = {"warda": "+1", "zainab": "+2", "ali": "+3"}
+        self.assertEqual(skills._contact_name("Vardha", contacts), "warda")
+        self.assertEqual(skills._contact_name("Varsha", contacts), "warda")
+        self.assertEqual(skills._contact_name("Zenab", contacts), "zainab")
+        self.assertIsNone(skills._contact_name("Kumar Vishwas", contacts))
+
+    def test_whatsapp_without_contacts_says_how_to_save_one(self):
+        from unittest import mock
+        with mock.patch.object(skills, "_load_json", return_value={}), \
+                mock.patch.dict(os.environ, {"WHATSAPP_PHONE": ""}):
+            self.assertIn("save contact", skills.send_whatsapp("hi", to="Warda"))
+
+    def test_speaker_follows_windows(self):
+        import audio_devices, voice
+        from unittest import mock
+        sp = voice.Speaker.__new__(voice.Speaker)
+        old = mock.Mock()
+        sp.out, sp.out_device = old, "headphones-out"
+        with mock.patch.object(audio_devices, "speaker_id", return_value="usb-headset"), \
+                mock.patch.object(voice, "_PcmOut", return_value="fresh"):
+            sp._follow_speaker()
+        self.assertEqual((sp.out, sp.out_device), ("fresh", "usb-headset"))
+        old.device.close.assert_called_once()
+        with mock.patch.object(audio_devices, "speaker_id", return_value="usb-headset"), \
+                mock.patch.object(voice, "_PcmOut") as again:
+            sp._follow_speaker()   # same device: nothing reopened
+        again.assert_not_called()
+
+    def test_microphone_follows_windows(self):
+        import audio_devices, listener
+        from unittest import mock
+        lis = listener.Listener.__new__(listener.Listener)
+        lis._device_checked, lis._mic_device = 0.0, "laptop-mic"
+        with mock.patch.object(audio_devices, "microphone_id", return_value="usb-mic"), \
+                mock.patch.object(lis, "_reopen_mic") as reopen:
+            lis._follow_microphone()
+            reopen.assert_called_once_with(switch=True)
+            lis._follow_microphone()   # checked moments ago: not again yet
+            reopen.assert_called_once()
+
+    def test_unclear_speech_is_asked_again(self):
+        import zen
+        from unittest import mock
+        z = zen.Zen.__new__(zen.Zen)
+        z.listener = mock.Mock(unclear=True)
+        z.listener.hear.side_effect = ["", "what time is it"]
+        z.emit = mock.Mock()
+        z.say, z.done_speaking = mock.Mock(), mock.Mock()
+        self.assertEqual(z._hear(), "what time is it")
+        z.say.assert_called_once()
+        self.assertIn("didn't catch", z.say.call_args[0][0])

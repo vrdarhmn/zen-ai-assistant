@@ -1547,6 +1547,26 @@ def save_contact(name, phone):
     return f"Saved {name}'s number."
 
 
+def _sounds(name):
+    """A name as it sounds, so speech-recognition spellings still match: Vardha and Warda, Zainab and Zenab."""
+    n = re.sub(r"[^a-z]", "", name.lower())
+    for a, b in (("v", "w"), ("dh", "d"), ("th", "t"), ("bh", "b"), ("ph", "f"), ("kh", "k"), ("gh", "g"),
+                 ("ee", "i"), ("oo", "u"), ("ai", "e"), ("ay", "e"), ("y", "i"), ("q", "k"), ("z", "s")):
+        n = n.replace(a, b)
+    return re.sub(r"(.)\1+", r"\1", n)   # double letters sound single
+
+
+def _contact_name(said, contacts):
+    """The saved contact the user meant, even if speech recognition spelled it differently."""
+    said = str(said).lower().strip()
+    if said in contacts:
+        return said
+    import difflib
+    sounds = {_sounds(c): c for c in contacts}
+    match = difflib.get_close_matches(_sounds(said), list(sounds), n=1, cutoff=0.6)
+    return sounds[match[0]] if match else None
+
+
 @skill("Send a WhatsApp message through WhatsApp Web. Asks the user to confirm first.",
        {"message": {"type": "string", "description": "The message text."},
         "to": {"type": "string", "description": "Saved contact name or phone number with country code. Empty sends to the default number."}},
@@ -1554,8 +1574,12 @@ def save_contact(name, phone):
 def send_whatsapp(message, to=""):
     contacts = _load_json("contacts.json", {})
     target = str(to).strip()
-    phone = contacts.get(target.lower()) or (re.sub(r"[^\d+]", "", target) if target else os.getenv("WHATSAPP_PHONE", ""))
+    name = _contact_name(target, contacts) if target else None
+    phone = contacts.get(name) if name else (re.sub(r"[^\d+]", "", target) if target else os.getenv("WHATSAPP_PHONE", ""))
     if not phone or not phone.startswith("+"):
+        if not contacts:
+            return (f"I don't have any WhatsApp contacts saved yet, so I can't reach {target or 'anyone'}. "
+                    "Say: save contact, then the name and number with the country code, like plus 92 300 1234567.")
         return f"I don't have a number for {target or 'the default contact'}. Save the contact first."
     import pywhatkit
     pywhatkit.sendwhatmsg_instantly(phone, str(message), wait_time=15, tab_close=True)

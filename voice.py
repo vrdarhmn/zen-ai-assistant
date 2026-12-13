@@ -135,8 +135,11 @@ class Speaker:
             except ModuleNotFoundError:
                 self.neural = False
         self.out = None
+        self.out_device = None   # the Windows speaker self.out was opened on
         if self.neural:
             try:
+                import audio_devices
+                self.out_device = audio_devices.speaker_id()
                 self.out = _PcmOut()
             except Exception as e:  # no miniaudio: play mp3s with Windows' media player instead
                 print(f"(fast audio output unavailable: {type(e).__name__})")
@@ -189,6 +192,26 @@ class Speaker:
             time.sleep(0.02)
 
     # ---- playback -------------------------------------------------------------
+    def _follow_speaker(self):
+        """Headphones plugged in or out since the last sentence: play through what Windows uses now."""
+        if not self.out:
+            return
+        import audio_devices
+        now = audio_devices.speaker_id()
+        if not now or now == self.out_device:
+            return
+        try:
+            fresh = _PcmOut()
+        except Exception as e:
+            print(f"(couldn't switch speakers: {e})")
+            return
+        old, self.out, self.out_device = self.out, fresh, now
+        try:
+            old.device.close()
+        except Exception:
+            pass
+        print("(Switched to the speaker Windows is using now.)")
+
     def _done(self):
         with self.lock:
             self.pending = max(0, self.pending - 1)
@@ -218,6 +241,7 @@ class Speaker:
             try:
                 if gen != self.gen:
                     continue
+                self._follow_speaker()
                 cancelled = lambda: gen != self.gen  # noqa: E731
                 if audio is not None and self.out:
                     # start playing as soon as the first audio arrives

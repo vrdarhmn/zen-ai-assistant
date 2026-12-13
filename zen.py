@@ -40,7 +40,23 @@ brain = None  # loaded in the background at start-up (importing the SDK takes a 
 EXIT_WORDS = {"exit", "goodbye", "good bye", "quit", "bye", "you can sleep", "ok goodbye", "okay goodbye",
               "go to sleep", "bye zen", "goodbye zen", "shut down zen", "exit zen"}
 LISTEN = "\x00listen"   # sent by the frontend's mic button: listen now, no wake word needed
-YES_WORDS = ("yes", "yeah", "yep", "yup", "sure", "ok", "okay", "do it", "go ahead", "confirm", "haan", "ji")
+YES_WORDS = ("yes", "yeah", "yep", "yup", "yes please", "sure", "ok", "okay", "do it", "go ahead", "confirm",
+             "of course", "absolutely", "correct", "right", "please do", "send it", "send", "go for it",
+             # Urdu / Roman Urdu
+             "haan", "han", "haa", "haanji", "haan ji", "ji", "jee", "g", "theek hai", "thik hai", "theek", "bilkul",
+             "bhej do", "bhejo", "bhej", "kar do", "karo", "ہاں", "جی", "ٹھیک ہے", "بھیج دو")
+NO_WORDS = ("no", "nope", "nah", "don't", "do not", "dont", "cancel", "stop", "wait", "not now", "never mind",
+            "nahi", "nahin", "nai", "mat", "mat karo", "rehne do", "نہیں", "مت")
+
+
+def _says(text, words):
+    return any(re.search(r"(?<!\w)" + re.escape(w) + r"(?!\w)", text) for w in words)
+
+
+def is_yes(answer):
+    """A yes to a yes/no question, in English or Urdu. "No" anywhere wins: nothing risky on a maybe."""
+    text = " ".join(str(answer).lower().replace(",", " ").replace(".", " ").split())
+    return bool(text) and not _says(text, NO_WORDS) and _says(text, YES_WORDS)
 
 
 def _load_brain():
@@ -197,12 +213,20 @@ class Zen:
             return ""
 
     def _hear(self, timeout=8):
-        self.emit("state", "listening")
-        text = self.listener.hear(timeout=timeout)
-        self.emit("state", "idle")
-        if text:
-            print(f"You: {text}")
-        return text
+        """Listen for one phrase. Heard speech but couldn't make out the words? Say so and listen
+        once more, instead of silently going back to sleep."""
+        for attempt in range(2):
+            self.emit("state", "listening")
+            text = self.listener.hear(timeout=timeout)
+            self.emit("state", "idle")
+            if text:
+                print(f"You: {text}")
+                return text
+            if attempt or not getattr(self.listener, "unclear", False):
+                return ""
+            self.say("Sorry, I didn't catch that. Could you say it again?")
+            self.done_speaking()
+        return ""
 
     def next_command(self):
         """Wait for the next command: typed, a follow-up, "Hey Zen" + speech, or the mic button."""
@@ -255,9 +279,7 @@ class Zen:
         return ""
 
     def confirm(self, question):
-        words = self.ask_user(question + " Please say yes or no.").lower().replace(",", " ").split()
-        said = " ".join(words)
-        return "no" not in words and any(w in words or said.startswith(w) for w in YES_WORDS)
+        return is_yes(self.ask_user(question + " Please say yes or no."))
 
     # ---- acting -------------------------------------------------------------------
     def greet(self):
