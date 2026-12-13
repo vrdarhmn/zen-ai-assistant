@@ -414,8 +414,11 @@ namespace Zen
             linkLabel.color = on ? ZenStyle.Text : ZenStyle.Red;
         }
 
-        public void AddMessage(string who, string text, string at = null, bool instant = false)
+        /// <param name="rtl">Urdu or Arabic, already shaped and ordered by Zen's core: right-aligned, shown
+        /// whole (typing it out letter by letter would reveal the line from the wrong end).</param>
+        public void AddMessage(string who, string text, string at = null, bool instant = false, bool rtl = false)
         {
+            if (rtl) instant = true;
             if (string.IsNullOrEmpty(text)) return;
             var entry = Rect("Entry", log);
             var v = entry.gameObject.AddComponent<VerticalLayoutGroup>();
@@ -436,6 +439,7 @@ namespace Zen
                 name.horizontalOverflow = HorizontalWrapMode.Overflow;
                 var body = Label(entry, you || instant ? text : "", 19, you ? ZenStyle.Text.WithAlpha(0.85f) : ZenStyle.Text, TextAnchor.UpperLeft);
                 body.horizontalOverflow = HorizontalWrapMode.Wrap;
+                if (rtl) body.alignment = TextAnchor.UpperRight;
                 if (!you && !instant) StartCoroutine(TypeOut(body, text));
             }
             while (log.childCount > 60) DestroyImmediate(log.GetChild(0).gameObject);

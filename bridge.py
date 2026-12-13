@@ -52,6 +52,7 @@ import time
 import life
 import mind
 import skills
+import urdu_text
 
 HOST = "127.0.0.1"
 PORT = int(os.getenv("ZEN_BRIDGE_PORT", "47800"))
@@ -75,6 +76,8 @@ class Bridge:
 
     # ---- sending ------------------------------------------------------------------
     def send(self, kind, data=None, /, **extra):  # "/": extras may use any name, even "kind"
+        if kind in ("you", "zen", "notify") and isinstance(data, str) and urdu_text.has_urdu(data):
+            data, extra = urdu_text.for_screen(data), {**extra, "rtl": True}   # joined letters, right to left
         msg = {"type": kind, **({"data": data} if data is not None else {}), **extra}
         if kind in ("you", "zen", "tool"):
             msg["at"] = datetime.datetime.now().strftime("%H:%M")
@@ -138,7 +141,10 @@ class Bridge:
                 buf += chunk
                 while b"\n" in buf:
                     line, buf = buf.split(b"\n", 1)
-                    self.handle(line)
+                    if line.strip() and self.handle(line) is False:
+                        raise ConnectionAbortedError   # not Zen's window: hang up before reading more
+                if len(buf) > 1 << 20:   # a "line" over 1 MB is no message of ours
+                    break
         except OSError:
             pass
         with self.lock:
@@ -147,10 +153,17 @@ class Bridge:
         conn.close()
 
     def handle(self, line):
+        """Act on one message. Returns False for anything that isn't one of ours.
+
+        Security: a web page in the browser can send an HTTP request to 127.0.0.1 with a command
+        hidden in its body. Its first line ("POST / HTTP/1.1") isn't JSON, so the caller hangs up
+        before the body is ever read."""
         try:
             msg = json.loads(line.decode("utf-8-sig"))
         except ValueError:
-            return
+            return False
+        if not isinstance(msg, dict):
+            return False
         kind = msg.get("type")
         if kind == "command" and str(msg.get("text", "")).strip():
             self.inbox.put(str(msg["text"]).strip())

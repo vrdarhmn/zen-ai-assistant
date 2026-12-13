@@ -212,17 +212,18 @@ class Zen:
         except queue.Empty:
             return ""
 
-    def _hear(self, timeout=8):
+    def _hear(self, timeout=8, ask_again=True):
         """Listen for one phrase. Heard speech but couldn't make out the words? Say so and listen
-        once more, instead of silently going back to sleep."""
-        for attempt in range(2):
+        once more, instead of silently going back to sleep. Not while just waiting for a possible
+        follow-up (ask_again=False): there, unclear sound is usually someone else in the room."""
+        for attempt in range(1 + ask_again):
             self.emit("state", "listening")
             text = self.listener.hear(timeout=timeout)
             self.emit("state", "idle")
             if text:
                 print(f"You: {text}")
                 return text
-            if attempt or not getattr(self.listener, "unclear", False):
+            if attempt or not ask_again or not getattr(self.listener, "unclear", False):
                 return ""
             self.say("Sorry, I didn't catch that. Could you say it again?")
             self.done_speaking()
@@ -255,7 +256,7 @@ class Zen:
         if self.interrupted or self.follow_up or not self.listener.wake_word:
             quick = self.follow_up and not self.interrupted
             self.interrupted = self.follow_up = False
-            text = self._hear(timeout=6 if quick else 8)
+            text = self._hear(timeout=6 if quick else 8, ask_again=False)
             if text or not self.listener.wake_word:
                 return text
         self.emit("state", "sleeping")

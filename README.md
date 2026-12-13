@@ -6,6 +6,16 @@
 
 Created by **Warda Rehman**.
 
+![Zen answering a computer science question during a focus session](docs/screenshots/zen-technical-answer.png)
+
+| Speaks and writes Urdu | Explains every answer |
+|---|---|
+| ![Zen answering questions asked in Urdu, in Urdu script](docs/screenshots/zen-urdu.png) | ![The "why I said that" card: what Zen was asked, the route it took, the tools, memories and rules involved](docs/screenshots/zen-why-card.png) |
+
+Zen understands English in any accent, Urdu and Roman Urdu. Ask in Urdu script and it answers in proper Urdu, written right to left and read aloud by a Pakistani voice; otherwise it answers in English. Ask it a computer science question (processes and threads, quicksort, deadlock, TCP, normalisation) and it explains the idea, how it works and an example.
+
+Zen controls your computer, so it is built to be safe: see [SECURITY.md](SECURITY.md) for how it keeps keys private, resists instructions hidden in web pages and documents, and locks down its local connection.
+
 ## What makes it different
 - **It sees.** Gemini can look at your screen ("explain this error", "summarise this page") or through the webcam ("what am I holding?").
 - **It acts.** Gemini can call any of the 104 skills (and search the web quietly, without opening anything) to get things done, not just talk about them.

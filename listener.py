@@ -186,7 +186,10 @@ class Listener:
         # Patient: a pause to think mid-sentence doesn't cut you off (ZEN_PAUSE seconds of quiet ends it)
         self.recognizer.pause_threshold = float(os.getenv("ZEN_PAUSE", "1.3"))
         self.recognizer.non_speaking_duration = 0.6
-        self.recognizer.dynamic_energy_threshold = True
+        # Off: on a noise-suppressed mic the quiet between words is pure zeros, which drags an adapting
+        # threshold down to 0, and then any cough or chair creak counts as speech. Calibrated once
+        # (and again when the microphone changes), with a floor (MIN_ENERGY) instead.
+        self.recognizer.dynamic_energy_threshold = False
         self.mic = sr.Microphone(sample_rate=RATE, chunk_size=FRAME)
         self.mic.__enter__()  # keep the microphone open: no start-up delay per command
         print("(Calibrating the microphone, please stay quiet for a second...)")

@@ -255,7 +255,7 @@ namespace Zen
                 case "zen":
                 case "tool":
                     bool replay = msg.Bool("replay");
-                    hud.AddMessage(type, data as string, msg.Str("at", null), replay);
+                    hud.AddMessage(type, data as string, msg.Str("at", null), replay, msg.Bool("rtl"));
                     if (!replay && type == "tool") thoughts.Tool(data as string, msg.Str("kind", "system"));
                     if (!replay && type == "zen") core.Burst();
                     break;

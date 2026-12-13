@@ -1,0 +1,9 @@
+# Keeps Zen's Python packages up to date: GitHub opens a pull request when a newer
+# (or security-fixed) version of something in requirements.txt is released.
+version: 2
+updates:
+  - package-ecosystem: "pip"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    open-pull-requests-limit: 5

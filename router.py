@@ -107,6 +107,11 @@ ROUTES = [
     (r"^(?:good morning|morning briefing|daily briefing|brief me|briefing)$|\bwhat(?:'s| is) my day (?:like|look like)", "daily_briefing", {}, {}, None),
     (r"\b(?:(?:turn|switch) (?P<pre>on|off) )?(?:to )?(?P<mode>dark|light) (?:mode|theme)(?: (?P<state>on|off))?", "dark_mode", {}, {},
      lambda g: {"on": (g["mode"].lower() == "dark") != ("off" in ((g.get("pre") or "").lower(), (g.get("state") or "").lower()))}),
+    # "start a 25 minute focus session [on operating systems]", "start focus on physics [for 30 minutes]"
+    (r"\b(?:start|begin) (?:a |an |the )?(?P<minutes>\d+)[ -]min(?:ute)?s? (?:focus|pomodoro|study)(?: session| timer)?"
+     r"(?: (?:on|for) (?P<task>(?!\d)[a-z][\w ]*))?$", "start_focus", {}, {}, None),
+    (r"\b(?:start|begin) (?:focus|focusing|studying) (?:on|for) (?P<task>(?!\d)[a-z][\w ]*?)(?: for (?P<minutes>\d+) minutes?)?$",
+     "start_focus", {}, {}, None),
     # "start a focus session [on physics] [for 25 minutes] [on physics]"
     (r"\b(?:start|begin) (?:a |the )?(?:focus|pomodoro|study) (?:session|timer)(?: (?:on|for) (?P<task>(?!\d)[a-z][\w ]*?))?"
      r"(?: for (?P<minutes>\d+) minutes?)?(?: (?:on|for) (?P<task2>(?!\d)[a-z][\w ]*))?$", "start_focus", {}, {}, None),
@@ -179,7 +184,8 @@ ROUTES = [
     (r"\b(?:forecast|weather this week|weather tomorrow)(?: (?:in|for|of|at) (?P<city>.+))?", "weather_forecast", {}, {},
      lambda g: {} if re.fullmatch(r"(?:this|the|next) (?:week|weekend|few days)|today|tomorrow|the next (?:\w+ )?days?|now", g.get("city", "").lower().rstrip("?")) or not g.get("city")
      else {"city": re.sub(r"\s+(?:this week|tomorrow|today)\??$", "", g["city"], flags=re.I)}),
-    (r"^(?:how(?:'s| is) the )?(?P<city>[a-z .]+?) weather$", "weather", {}, {}, None),
+    (r"^(?:(?:how|what)(?:'s| is) the )?(?!(?:what|how|whats|hows|is|the|today|current)\b)(?P<city>[a-z .]+?) weather$",
+     "weather", {}, {}, None),
     (r"\b(?:weather|temperature)(?: like)?(?: today| now| outside)?(?: (?:in|of|for|at) (?P<city>[a-z .]+?))?(?: today| now)?$", "weather", {}, {}, None),
     (r"\b(?P<topic>tech|technology|sports?|cricket|football|business|science|health|ai|pakistan|world|gaming|entertainment) (?:news|headlines)\b", "news", {}, {},
      lambda g: {"topic": {"tech": "technology", "ai": "artificial intelligence", "sport": "sports"}.get(g["topic"].lower(), g["topic"])}),

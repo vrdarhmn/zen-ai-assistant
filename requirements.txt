@@ -23,3 +23,5 @@ pyjokes            # jokes (falls back to built-in ones)
 instaloader        # Instagram profile pictures
 mediapipe          # eye contact: finds your head on the webcam (only when turned on)
 pypdf              # reading PDFs for the knowledge base
+arabic-reshaper    # joins Urdu letters for the Unity window
+python-bidi        # right-to-left order for Urdu on screen

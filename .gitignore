@@ -1,5 +1,12 @@
 # Secrets
 .env
+.env.*
+!.env.example
+*.pem
+*.pfx
+*.key
+id_rsa*
+credentials*.json
 
 # Personal data Zen writes while running (tasks, notes, memories, contacts, screenshots, photos)
 data/
@@ -8,6 +15,8 @@ voice_notes.txt
 PyWhatKit_DB.txt
 *.png
 *.jpg
+# ...except the pictures in the README
+!docs/screenshots/*.png
 
 # Python
 __pycache__/

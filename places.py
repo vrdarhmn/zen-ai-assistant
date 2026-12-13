@@ -50,6 +50,13 @@ def _nominatim(path, **params):
     return _get(f"https://nominatim.openstreetmap.org/{path}?" + urllib.parse.urlencode({"format": "jsonv2", "accept-language": "en", **params}))
 
 
+FAR_M = 300_000   # beyond this, a place whose name doesn't match what was said is a guess, not an answer
+
+
+def _plain(name):
+    return re.sub(r"[^a-z0-9]+", " ", str(name or "").lower()).strip()
+
+
 def distance_m(a, b):
     """Straight-line distance in metres between two (lat, lon) points."""
     lat1, lon1, lat2, lon2 = map(math.radians, (a[0], a[1], b[0], b[1]))
@@ -386,6 +393,49 @@ MODES = {"driving": "car", "car": "car", "drive": "car", "walking": "foot", "wal
          "cycling": "bike", "bike": "bike", "bicycle": "bike"}
 
 
+MAJOR = 0.55   # OpenStreetMap "importance": Lahore 0.66, Dubai 0.7; a village called Dol 0.44
+SMALL = {"village", "hamlet", "suburb", "neighbourhood", "quarter", "isolated_dwelling"}
+AREAS = {"city", "town", "village", "state", "province", "country", "county", "region", "municipality",
+          "district", "administrative", "island"}
+
+
+def _starts_nearby(text, here, radius=40000):
+    """(name, lat, lon) of the place near the user whose name starts with `text`, or None.
+
+    Uses Photon, OpenStreetMap's search-as-you-type service, which finds "Dolmen Mall" from "Dol" and
+    prefers results near the given point. Several results usually share the name the user meant
+    (Dolmen Mall, Dolmen Mall Tariq Road, Dolmen Parking), so the most common first word wins, then the
+    place itself over its car parks, then the nearest."""
+    prefix = str(text).strip()
+    if len(prefix) < 3:
+        return None
+    url = "https://photon.komoot.io/api/?" + urllib.parse.urlencode(
+        {"q": prefix, "lat": here[0], "lon": here[1], "limit": 10})
+    try:
+        features = _get(url, timeout=8).get("features", [])
+    except Exception:
+        return None
+    found = []
+    for f in features:
+        name = f.get("properties", {}).get("name") or ""
+        lon, lat = (f.get("geometry", {}).get("coordinates") or [None, None])[:2]
+        if not name or lat is None or not _plain(name).startswith(_plain(prefix)):
+            continue
+        far = distance_m(here, (lat, lon))
+        if far <= radius:
+            found.append((name, float(lat), float(lon), far, f["properties"].get("osm_value", "")))
+    if not found:
+        return None
+    first = [_plain(n).split()[0] for n, *_ in found]
+    common = max(set(first), key=first.count)
+    group = [p for p, w in zip(found, first) if w == common]
+    side = re.compile(r"parking|car park|entrance|gate|atm|toilet", re.I)
+    group.sort(key=lambda p: (bool(side.search(p[0])), p[4] not in ("mall", "retail", "shopping_centre", "marketplace"),
+                              len(p[0]), p[3]))
+    name, plat, plon, *_ = group[0]
+    return name, plat, plon
+
+
 def _resolve(destination, here):
     """Turn 'number 2', 'the nearest pharmacy' or 'Dolmen Mall Clifton' into (name, lat, lon)."""
     text = re.sub(r"^(?:(?:walk|drive|cycle|bike|go|get|travel)(?:ing)?\s+)?(?:to\s+)?", "", str(destination).strip(), flags=re.I).rstrip("?.! ")
@@ -420,9 +470,38 @@ def _resolve(destination, here):
     # an address or place name: prefer matches around the user
     lat, lon = here
     box = f"{lon - 0.6},{lat + 0.6},{lon + 0.6},{lat - 0.6}"
-    results = _nominatim("search", q=text, limit=5, viewbox=box, bounded=1) or _nominatim("search", q=text, limit=5)
+    said = _plain(text)
+
+    def exact(rows):
+        return [r for r in rows if said in (_plain(r.get("name")), _plain(str(r.get("display_name", "")).split(",")[0]))]
+
+    local = _nominatim("search", q=text, limit=5, viewbox=box, bounded=1)
+    results = exact(local)
     if not results:
-        return None
+        world = _nominatim("search", q=text, limit=5)
+        major = [r for r in exact(world) if (r.get("addresstype") in AREAS or r.get("type") in AREAS)
+                 and r.get("addresstype") not in SMALL and float(r.get("importance") or 0) >= MAJOR]
+        if major:   # "how far is Lahore": the city, not "Lahore Data Hotel" down the road
+            best = major[0]
+            return best.get("name") or text, float(best["lat"]), float(best["lon"])
+        results = local
+    if not results:
+        # a name cut off by the microphone ("Dol" for Dolmen Mall): a place near you that starts with it
+        starts = _starts_nearby(text, here)
+        if starts:
+            return starts
+        results = exact(world) or world
+        if not results:
+            return None
+        if not exact(world) and distance_m(here, (float(results[0]["lat"]), float(results[0]["lon"]))) > FAR_M:
+            where = str(results[0].get("display_name", "")).split(",")[-1].strip()
+            raise LookupError(f"I couldn't find {text} near you. The closest match is "
+                              f"{results[0].get('name') or text}{' in ' + where if where else ''}, which is very far away. "
+                              f"Could you say the full name of the place?")
+        if exact(world) and distance_m(here, (float(results[0]["lat"]), float(results[0]["lon"]))) > FAR_M \
+                and float(results[0].get("importance") or 0) < MAJOR and len(said) <= 4:
+            # a tiny village abroad whose whole name is a few letters ("Dol" in Croatia): surely not what was meant
+            raise LookupError(f"I couldn't find a place called {text} near you. Could you say its full name?")
     # "lucky one" finds shops inside "Lucky One Mall" ("Reebok - Lucky One Mall"): go to the mall itself
     inside = [r.get("name", "").rsplit(" - ", 1)[-1] for r in results if " - " in (r.get("name") or "")]
     host = max(set(inside), key=inside.count) if inside else ""

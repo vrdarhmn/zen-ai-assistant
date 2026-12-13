@@ -1447,3 +1447,202 @@ class TestAttentive(unittest.TestCase):
         self.assertEqual(z._hear(), "what time is it")
         z.say.assert_called_once()
         self.assertIn("didn't catch", z.say.call_args[0][0])
+
+
+class TestSecurity(unittest.TestCase):
+    """Round 8: a web page can't drive Zen through the bridge, outside text can't make the AI act, and
+    secrets never go to the AI."""
+
+    def test_bridge_hangs_up_on_a_web_page(self):
+        import socket as so
+        import bridge
+        b = bridge.Bridge(port=0)
+        b.start_background = None   # not needed: drive the read loop directly
+        a, c = so.socketpair()
+        import threading
+        t = threading.Thread(target=b._read_loop, args=(a,), daemon=True)
+        t.start()
+        # what a browser sends for fetch("http://127.0.0.1:47800", {method: "POST", body: ...})
+        c.sendall(b"POST / HTTP/1.1\r\nHost: 127.0.0.1:47800\r\nContent-Type: text/plain\r\n\r\n"
+                  b'{"type": "command", "text": "shut down the computer"}\n')
+        t.join(2)
+        self.assertFalse(t.is_alive(), "the bridge should hang up")
+        self.assertTrue(b.inbox.empty(), "the hidden command must not reach Zen")
+        b.server.close()
+
+    def test_bridge_still_takes_zen_window_messages(self):
+        import bridge
+        b = bridge.Bridge(port=0)
+        self.assertIsNot(b.handle(b'{"type": "command", "text": "what time is it"}'), False)
+        self.assertEqual(b.inbox.get_nowait(), "what time is it")
+        self.assertIs(b.handle(b"GET / HTTP/1.1"), False)
+        self.assertIs(b.handle(b"[1, 2]"), False)
+        b.server.close()
+
+    def test_programs_are_never_opened(self):
+        for path in [r"C:\x\evil.exe", r"C:\x\evil.exe.", r"C:\x\evil.exe . ", r"C:\x\a.lnk", r"C:\x\a.hta",
+                     r"C:\x\run.py", r"C:\x\notes.txt:evil.exe", r"C:\x\SETUP.MSI"]:
+            self.assertTrue(skills._runs_code(path), path)
+        for path in [r"C:\x\report.pdf", r"C:\x\photo.jpg", r"C:\x\folder"]:
+            self.assertFalse(skills._runs_code(path), path)
+
+    def test_ai_must_ask_before_acting_after_reading_the_web(self):
+        from unittest import mock
+        ran = []
+        with mock.patch.object(skills, "run", side_effect=lambda n, a=None: ran.append(n) or "done"), \
+                mock.patch.object(skills, "confirm", return_value=False) as ask:
+            skills.new_ai_turn()
+            skills.run_for_ai("type_text", {"text": "hi"})          # nothing read yet: no question
+            self.assertEqual(ask.call_count, 0)
+            skills.run_for_ai("web_search", {"query": "news"})
+            result = skills.run_for_ai("type_text", {"text": "rm -rf"})   # a page may have asked for this
+            self.assertEqual(ask.call_count, 1)
+            self.assertIn("didn't", result)
+            self.assertEqual(ran, ["type_text", "web_search"])
+            skills.new_ai_turn()                                    # a new question starts clean
+            skills.run_for_ai("type_text", {"text": "hi"})
+            self.assertEqual(ask.call_count, 1)
+
+    def test_secrets_stay_off_the_clipboard_reader(self):
+        self.assertTrue(skills._looks_secret("AIza" + "b" * 35))
+        self.assertTrue(skills._looks_secret("Hunter2Pass!"))
+        self.assertFalse(skills._looks_secret("meeting at 5 with Ali"))
+        self.assertTrue(skills._SECRET_TITLE.search(".env - jarvis - Visual Studio Code"))
+        self.assertFalse(skills._SECRET_TITLE.search("Gmail - Inbox"))
+
+    def test_screen_is_not_sent_while_secrets_are_open(self):
+        from unittest import mock
+        with mock.patch.object(skills, "_secret_window", return_value=".env - jarvis"):
+            self.assertIn("won't look", skills.look_at_screen())
+
+
+
+class TestUrduOnScreen(unittest.TestCase):
+    """Round 9: Urdu shows as joined letters, right to left; "what is the weather" isn't a city."""
+
+    def test_urdu_letters_are_joined_and_right_to_left(self):
+        import urdu_text
+        shown = urdu_text.for_screen("اس میں")
+        self.assertNotEqual(shown, "اس میں")
+        self.assertTrue(all(0xFB50 <= ord(c) <= 0xFEFC or c == " " for c in shown), shown)   # connected shapes
+        self.assertEqual(shown.split(" ")[-1], urdu_text.for_screen("اس"))   # first word drawn on the right
+        self.assertEqual(urdu_text.for_screen("hello Warda"), "hello Warda")   # English untouched
+
+    def test_long_urdu_is_wrapped_in_reading_order(self):
+        import urdu_text
+        text = " ".join(["پاکستان"] * 30)
+        lines = urdu_text.for_screen(text).split("\n")
+        self.assertGreater(len(lines), 1)
+        self.assertTrue(all(len(line) <= urdu_text.LINE for line in lines))
+
+    def test_bridge_marks_urdu_right_to_left(self):
+        import bridge
+        b = bridge.Bridge(port=0)
+        sent = []
+        b.clients = [type("C", (), {"sendall": lambda self, line: sent.append(json.loads(line))})()]
+        b.send("zen", "آج موسم صاف ہے")
+        b.send("zen", "It's sunny.")
+        self.assertTrue(sent[0]["rtl"])
+        self.assertNotIn("rtl", sent[1])
+        b.server.close()
+
+    def test_weather_questions_are_not_cities(self):
+        for said in ["what is the weather", "how is the weather", "whats the weather", "today weather"]:
+            self.assertEqual(router.route(said).args, {}, said)
+        self.assertEqual(router.route("karachi weather").args, {"city": "karachi"})
+        self.assertEqual(router.route("what is the weather in lahore").args, {"city": "lahore"})
+
+
+class TestFarAwayGuess(unittest.TestCase):
+    """A name cut off by the microphone ("how far is Dol") mustn't become a route to France."""
+
+    def setUp(self):
+        from unittest import mock
+        import places
+        self.places = places
+        places._last_places.clear()
+        places._last_target.clear()
+        starts = mock.patch.object(places, "_starts_nearby", return_value=None)   # no network in tests
+        self.starts = starts.start()
+        self.addCleanup(starts.stop)
+
+    def test_half_a_name_finds_the_place_near_you(self):
+        from unittest import mock
+        france = [{"name": "Dol", "display_name": "Dol, Zagreb County, Croatia", "addresstype": "village",
+                   "importance": 0.44, "lat": "45.69", "lon": "15.52"}]
+        self.starts.return_value = ("Dolmen Mall", 24.876, 67.063)
+        with mock.patch.object(self.places, "_nominatim", side_effect=self._search([], france)):
+            self.assertEqual(self.places._resolve("Dol", (24.86, 67.0))[0], "Dolmen Mall")
+
+    def test_a_big_city_beats_a_shop_named_after_it(self):
+        from unittest import mock
+        hotel = [{"name": "Lahore Data Hotel", "lat": "24.88", "lon": "67.14"}]
+        city = [{"name": "Lahore", "addresstype": "city", "importance": 0.66, "lat": "31.56", "lon": "74.31"}]
+        with mock.patch.object(self.places, "_nominatim", side_effect=self._search(hotel, city)):
+            self.assertEqual(self.places._resolve("lahore", (24.86, 67.0))[0], "Lahore")
+
+    def _search(self, local, world):
+        return lambda path, **p: (local if p.get("bounded") else world)
+
+    def test_half_a_name_far_away_asks_again(self):
+        from unittest import mock
+        france = [{"name": "Dol-de-Bretagne", "display_name": "Dol-de-Bretagne, Ille-et-Vilaine, France",
+                   "lat": "48.55", "lon": "-1.75"}]
+        with mock.patch.object(self.places, "_nominatim", side_effect=self._search([], france)):
+            with self.assertRaises(LookupError) as e:
+                self.places._resolve("Dol", (24.86, 67.0))
+        self.assertIn("full name", str(e.exception))
+
+    def test_a_far_city_named_exactly_is_fine(self):
+        from unittest import mock
+        lahore = [{"name": "Lahore", "display_name": "Lahore, Punjab, Pakistan", "lat": "31.52", "lon": "74.36"}]
+        with mock.patch.object(self.places, "_nominatim", side_effect=self._search([], lahore)):
+            self.assertEqual(self.places._resolve("lahore", (24.86, 67.0))[0], "Lahore")
+
+    def test_nearby_matches_still_win(self):
+        from unittest import mock
+        near = [{"name": "Dolmen Mall Clifton", "lat": "24.80", "lon": "67.03"}]
+        with mock.patch.object(self.places, "_nominatim", side_effect=self._search(near, [])):
+            self.assertEqual(self.places._resolve("dolmen mall", (24.86, 67.0))[0], "Dolmen Mall Clifton")
+
+
+class TestRound10(unittest.TestCase):
+    """Bugs from the full screenshot run: focus sessions with a length, English-first Urdu lines."""
+
+    def test_focus_session_with_a_length_is_not_an_app(self):
+        cases = {
+            "start a 25 minute focus session on operating systems": {"minutes": "25", "task": "operating systems"},
+            "start focus on physics for 30 minutes": {"task": "physics", "minutes": "30"},
+            "start a 45-minute study session": {"minutes": "45"},
+        }
+        for said, args in cases.items():
+            r = router.route(said)
+            self.assertEqual((r.skill, r.args), ("start_focus", args), said)
+        self.assertEqual(router.route("start chrome").skill, "open_anything")
+
+    def test_a_line_starting_in_english_reads_from_the_left(self):
+        import urdu_text
+        shown = urdu_text.for_screen("In Urdu: صبح بخیر")
+        self.assertTrue(shown.startswith("In Urdu:"), shown)
+        self.assertTrue(urdu_text.for_screen("صبح بخیر، Warda").startswith("Warda"))
+
+
+class TestQuietFollowUp(unittest.TestCase):
+    """Unclear sound while just waiting for a follow-up is someone else in the room: no "say it again"."""
+
+    def test_follow_up_window_does_not_re_ask(self):
+        import zen
+        from unittest import mock
+        z = zen.Zen.__new__(zen.Zen)
+        z.listener = mock.Mock(unclear=True)
+        z.listener.hear.return_value = ""
+        z.emit, z.say, z.done_speaking = mock.Mock(), mock.Mock(), mock.Mock()
+        self.assertEqual(z._hear(ask_again=False), "")
+        z.say.assert_not_called()
+        self.assertEqual(z.listener.hear.call_count, 1)
+
+    def test_threshold_does_not_drift_to_zero(self):
+        import listener
+        self.assertGreaterEqual(listener.MIN_ENERGY, 50)
+        src = open(listener.__file__, encoding="utf-8").read()
+        self.assertIn("dynamic_energy_threshold = False", src)
