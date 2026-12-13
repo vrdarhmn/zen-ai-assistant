@@ -25,6 +25,7 @@ namespace Zen
         ThoughtStream thoughts;
         MemoryPalace palace;
         LifeView lifeView;
+        PlacesView placesView;
         readonly float[] bands = new float[8];
         float voiceLevel, micLevel, levelAt;
         string state = "starting";
@@ -79,6 +80,8 @@ namespace Zen
             lifeView.Core = core;
             lifeView.Post = post;
             lifeView.Command = SendCommand;
+            placesView = new GameObject("PlacesView").AddComponent<PlacesView>();
+            placesView.Hud = hud;
             BuildEyesButton();
             hud.CompleteTask += index => link.SendRaw($"{{\"type\":\"complete_task\",\"index\":{index}}}");
             hud.SetLinked(false);
@@ -172,6 +175,7 @@ namespace Zen
             string type = msg.Str("type");
             msg.TryGetValue("data", out var data);
             if (lifeView.Handle(type, data)) return;   // rulebook, ledger, capsules, budget, incognito, why
+            if (placesView.Handle(type, data)) return; // radar of nearby places, routes, where you are
             switch (type)
             {
                 case "state":
