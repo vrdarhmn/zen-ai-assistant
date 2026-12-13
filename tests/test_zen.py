@@ -1078,6 +1078,38 @@ class TestPlaces(unittest.TestCase):
         self.assertEqual(router.route("headlines").args, {})
 
 
+class TestUserTestFixes(unittest.TestCase):
+    """Bugs found by playing Warda against the real Zen."""
+
+    def test_forecast_time_words_are_not_cities(self):
+        for text in ("what's the weather forecast for this week", "weather tomorrow", "forecast"):
+            with self.subTest(text=text):
+                self.assertEqual(router.route(text).args, {})
+        self.assertEqual(router.route("weather forecast in Islamabad this week").args, {"city": "Islamabad"})
+
+    def test_note_after_a_colon(self):
+        cmd = router.route("take a note: ask sir about the OS project deadline")
+        self.assertEqual(cmd.args, {"text": "ask sir about the OS project deadline"})
+
+    def test_currency_names(self):
+        for name, code in (("pakistani rupees", "PKR"), ("US dollars", "USD"), ("dollars", "USD"),
+                           ("saudi riyals", "SAR"), ("indian rupees", "INR"), ("british pounds", "GBP")):
+            with self.subTest(name=name):
+                self.assertEqual(skills._currency(name), code)
+
+    def test_the_brain_hears_about_instant_answers(self):
+        import brain
+        brain.reset()
+        brain.note_exchange("what time is it", "It's 5 PM.")
+        prompt = brain._with_side_talk("summarise what we talked about")
+        self.assertIn("what time is it", prompt)
+        self.assertTrue(prompt.endswith("summarise what we talked about"))
+        self.assertEqual(brain._with_side_talk("again"), "again")   # only passed on once
+        brain.note_exchange("a", "b")
+        brain.reset()
+        self.assertEqual(brain._with_side_talk("x"), "x")
+
+
 class TestKnowledge(TempData):
     """RAG over your own files. Keyword mode here, so no internet or Ollama is needed."""
 

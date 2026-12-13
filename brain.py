@@ -201,9 +201,28 @@ def _thinking(model):
     return None
 
 
+_side_talk = []   # exchanges Zen's built-in skills answered without the brain, not yet seen by it
+
+
+def note_exchange(user_said, zen_said):
+    """Remember an exchange a built-in skill handled, so a later question ("summarise what we
+    talked about", "how long to walk there?") can refer back to it."""
+    _side_talk.append((str(user_said)[:200], str(zen_said)[:300]))
+    del _side_talk[:-6]
+
+
+def _with_side_talk(prompt):
+    if not _side_talk:
+        return prompt
+    lines = "\n".join(f"Warda: {u}\nZen: {z}" for u, z in _side_talk)
+    _side_talk.clear()
+    return (f"(Earlier, answered by Zen's built-in skills:\n{lines})\n\n{prompt}")
+
+
 def reset():
     """Forget the current conversation."""
     _history.clear()
+    _side_talk.clear()
 
 
 def _stream(on_text, model):
@@ -287,6 +306,7 @@ def ask(prompt, on_tool=None, on_text=None):
     on_tool(name, args) is called before each skill runs (e.g. to show progress).
     """
     import local_brain
+    prompt = _with_side_talk(prompt)
     if _state["mode"] == "local" or (not available() and _state["mode"] != "online" and local_brain.available()):
         return local_brain.ask(prompt, on_tool, on_text)
     if not available():

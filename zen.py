@@ -260,7 +260,10 @@ class Zen:
         print(f"  [{command.skill} {command.args or ''}]")
         self.emit("tool", command.skill)
         self.emit("state", "thinking")
-        self.say(router.execute(command))
+        reply = router.execute(command)
+        self.say(reply)
+        if brain:   # so a later question to the brain can refer back to this
+            brain.note_exchange(query, reply)
         return True
 
     def think(self, query):

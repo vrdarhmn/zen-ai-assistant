@@ -238,7 +238,7 @@ def _overpass(lat, lon, radius, tags, limit=60, quick=False):
         data = urllib.parse.urlencode({"data": query}).encode()
         for server in ("https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"):
             try:
-                return _get(server, data=data, timeout=12).get("elements", [])
+                return _get(server, data=data, timeout=7).get("elements", [])
             except Exception:   # busy or broken server: try the next
                 pass
         _overpass_down[0] = time.time() + 600
@@ -382,6 +382,9 @@ def _resolve(destination, here):
     text = re.sub(r"^(?:(?:walk|drive|cycle|bike|go|get|travel)(?:ing)?\s+)?(?:to\s+)?", "", str(destination).strip(), flags=re.I).rstrip("?.! ")
     if text.lower() in ("it", "there", "that", "that place", "this place", "the place", "here", "the route", "the way", "") and _last_target:
         return _last_target[0]
+    if text.lower() in ("it", "there", "that", "that place", "this place", "the place", "") and _last_places:
+        p = _last_places[0]   # right after a list, "there" is the first (nearest) place on it
+        return p["name"], p["lat"], p["lon"]
     if text.lower() in ("it", "there", "that", "that place", "this place", "the place", ""):
         raise LookupError("Where to? Name the place, or ask me what's nearby first.")
     pick = re.fullmatch(r"(?:number |no\.? |the )?(\d+|first|second|third|fourth|fifth)(?: one| place)?", text.lower())

@@ -166,7 +166,9 @@ ROUTES = [
     (r"\b(?:where am i|where i am|where we are|where are we|my location|current location)\b", "my_location", {}, {}, None),
 
     # weather and news
-    (r"\b(?:forecast|weather this week|weather tomorrow)(?: (?:in|for|of|at) (?P<city>.+))?", "weather_forecast", {}, {}, None),
+    (r"\b(?:forecast|weather this week|weather tomorrow)(?: (?:in|for|of|at) (?P<city>.+))?", "weather_forecast", {}, {},
+     lambda g: {} if re.fullmatch(r"(?:this|the|next) (?:week|weekend|few days)|today|tomorrow|the next (?:\w+ )?days?|now", g.get("city", "").lower().rstrip("?")) or not g.get("city")
+     else {"city": re.sub(r"\s+(?:this week|tomorrow|today)\??$", "", g["city"], flags=re.I)}),
     (r"^(?:how(?:'s| is) the )?(?P<city>[a-z .]+?) weather$", "weather", {}, {}, None),
     (r"\b(?:weather|temperature)(?: like)?(?: today| now| outside)?(?: (?:in|of|for|at) (?P<city>[a-z .]+?))?(?: today| now)?$", "weather", {}, {}, None),
     (r"\b(?P<topic>tech|technology|sports?|cricket|football|business|science|health|ai|pakistan|world|gaming|entertainment) (?:news|headlines)\b", "news", {}, {},
@@ -193,7 +195,7 @@ ROUTES = [
     (r"\b(?:clear|delete|empty) (?:all )?(?:my )?(?:the )?(?:tasks|to ?-?do list)", "clear_tasks", {}, {}, None),
     (r"\b(?:show|read|list|what are|tell me)(?: me)? (?:my |the )?(?:tasks|to ?-?do(?: list)?)|^(?:my )?to ?-?do list$|\bwhat(?:'s| is) on my (?:to ?-?do|task) list", "list_tasks", {}, {}, None),
     (r"\b(?:read|show|what are) (?:me )?(?:my |the )?notes\b", "read_notes", {}, {}, None),
-    (r"\b(?:take|make|write|save|add) (?:a |down a )?note(?: (?:that |saying )?(?P<text>.+))?", "save_note", {}, {"text": "What should I write?"}, None),
+    (r"\b(?:take|make|write|save|add) (?:a |down a )?note[:,]?(?: (?:that |saying )?(?P<text>.+))?", "save_note", {}, {"text": "What should I write?"}, None),
     (r"\b(?:close|exit|leave|hide) (?:the |my )?memory palace|^back to (?:the )?(?:core|main view)$", "close_memory_palace", {}, {}, None),
     (r"\b(?:show|open)(?: me)? (?:the |my )?(?:memory palace|memories|memory map)$|^memory palace$", "memory_palace", {}, {}, None),
     (r"\b(?:show me everything|tell me everything|tour my memories|walk me through (?:my memories|everything)) about (?P<topic>.+)", "memory_tour", {}, {}, None),

@@ -754,7 +754,9 @@ def weather_forecast(city=""):
     d = _http_json(f"https://wttr.in/{urllib.parse.quote(city)}?format=j1")
     days = []
     for day in d["weather"][:3]:
-        name = datetime.date.fromisoformat(day["date"]).strftime("%A")
+        date = datetime.date.fromisoformat(day["date"])
+        ahead = (date - datetime.date.today()).days
+        name = "Today" if ahead == 0 else "Tomorrow" if ahead == 1 else date.strftime("%A")
         desc = day["hourly"][4]["weatherDesc"][0]["value"].lower()
         rain = max(int(h.get("chanceofrain", 0)) for h in day["hourly"])
         days.append(f"{name}: {desc}, {day['mintempC']} to {day['maxtempC']} degrees, {rain} percent chance of rain")
@@ -914,9 +916,24 @@ CURRENCIES = {
 }
 
 
+COUNTRY_CURRENCY = {   # "pakistani rupees", "us dollars", "saudi riyals"...
+    "pakistani": "PKR", "pakistan": "PKR", "indian": "INR", "india": "INR", "us": "USD", "american": "USD",
+    "canadian": "CAD", "australian": "AUD", "british": "GBP", "uk": "GBP", "saudi": "SAR", "uae": "AED",
+    "emirati": "AED", "chinese": "CNY", "japanese": "JPY", "turkish": "TRY", "malaysian": "MYR",
+    "bangladeshi": "BDT", "european": "EUR", "qatari": "QAR", "kuwaiti": "KWD", "omani": "OMR",
+}
+
+
 def _currency(name):
-    n = str(name).lower().strip()
-    return CURRENCIES.get(n) or (n.upper() if re.fullmatch(r"[a-z]{3}", n) else None)
+    n = re.sub(r"\s+", " ", str(name).lower().replace(".", "").strip())
+    if n in CURRENCIES:
+        return CURRENCIES[n]
+    if re.fullmatch(r"[a-z]{3}", n):
+        return n.upper()
+    words = n.split()
+    if len(words) >= 2 and words[0] in COUNTRY_CURRENCY:   # the country decides: "pakistani rupees" -> PKR
+        return COUNTRY_CURRENCY[words[0]]
+    return CURRENCIES.get(n.rstrip("s")) or CURRENCIES.get(words[-1] if words else "")
 
 
 @skill("Convert money between currencies using today's exchange rate.",
