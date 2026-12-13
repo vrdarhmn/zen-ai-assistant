@@ -28,6 +28,8 @@ SPOTTER_NAME = "vosk-model-small-en-us-0.15"
 SPOTTER_MODEL = os.getenv("ZEN_SPOTTER_MODEL", os.path.join(HERE, "models", SPOTTER_NAME))
 SPOTTER_URL = f"https://alphacephei.com/vosk/models/{SPOTTER_NAME}.zip"
 LANGUAGE = os.getenv("ZEN_LANGUAGE", "en-IN")
+# Tried in order when the first can't make out the words. ZEN_LANGUAGES="en-IN,ur-PK,en-US" to change.
+LANGUAGES = [x.strip() for x in os.getenv("ZEN_LANGUAGES", f"{LANGUAGE},ur-PK").split(",") if x.strip()]
 
 
 def voice_log(event):
@@ -51,7 +53,7 @@ def voice_log(event):
 
 
 # How speech recognition tends to write the name: "Zen", "Xen", "Zenn".
-NAME = re.compile(r"\b(?:(?:hey|hi|ok|okay)\s+)?(?:zen|xen|zenn)\b[\s,.]*", re.I)
+NAME = re.compile(r"(?:\b(?:(?:hey|hi|ok|okay)\s+)?(?:zen|xen|zenn)\b|(?:ہے\s+)?زین)[\s,.،]*", re.I)
 
 # The spotter may only choose between these words. Words that sound like "Zen"
 # ("seven", "then", "Jen", "zinc"...) give it something else to pick, so they
@@ -104,13 +106,16 @@ class NameSpotter:
 
 
 CALLS = ("hey", "okay", "ok", "hi")
+# How "Zen" often sounds to the (American) offline model in South Asian and other accents. Accepted only
+# right after "hey"/"okay", so everyday words don't wake Zen.
+ACCENTS = frozenset({"jen", "seen", "sin", "zinc", "zone"})
 
 
 def wake_index(words, learned=()):
     """Where the name is in the spotter's words: "zen" anywhere, or a word this user's "Zen" sounds
     like (learned with "learn my voice") right after "hey"/"okay". None if the name isn't there."""
     for i in range(len(words) - 1, -1, -1):
-        if words[i] == "zen" or (words[i] in learned and i > 0 and words[i - 1] in CALLS):
+        if words[i] == "zen" or ((words[i] in learned or words[i] in ACCENTS) and i > 0 and words[i - 1] in CALLS):
             return i
     return None
 
@@ -342,15 +347,23 @@ class Listener:
         return text
 
     def _transcribe(self, audio):
+        """Speech to text for any accent: South Asian English first (en-IN copes well with Pakistani,
+        Indian and most other accents), then Urdu, so English, Urdu and mixed speech all work."""
         sr = self.sr
-        try:
-            return self.recognizer.recognize_google(audio, language=LANGUAGE)
-        except sr.UnknownValueError:
-            return ""
-        except sr.RequestError as e:
-            print("(speech recognition service unreachable)")
-            voice_log(f"speech recognition service unreachable: {e}")
-            return ""
+        for language in LANGUAGES:
+            try:
+                text = self.recognizer.recognize_google(audio, language=language)
+                if text.strip():
+                    if language != LANGUAGES[0]:
+                        voice_log(f"understood as {language}")
+                    return text
+            except sr.UnknownValueError:
+                continue
+            except sr.RequestError as e:
+                print("(speech recognition service unreachable)")
+                voice_log(f"speech recognition service unreachable: {e}")
+                return ""
+        return ""
 
 
 def after_name(said):

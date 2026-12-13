@@ -24,7 +24,55 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-NEURAL_VOICE = os.getenv("ZEN_VOICE_NAME", "en-GB-RyanNeural")
+# Voices: (for English, for Urdu). The default is a South Asian English voice, and Urdu is read by a
+# Pakistani voice. "change your voice to female/male/british/american" picks another set.
+VOICES = {
+    "male": ("en-IN-PrabhatNeural", "ur-PK-AsadNeural"),
+    "female": ("en-IN-NeerjaNeural", "ur-PK-UzmaNeural"),
+    "british": ("en-GB-RyanNeural", "ur-PK-AsadNeural"),
+    "american": ("en-US-AndrewNeural", "ur-PK-AsadNeural"),
+}
+_CHOICE_FILE = os.path.join(os.getenv("ZEN_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
+                            "voice_choice.txt")
+
+
+def _load_choice():
+    try:
+        with open(_CHOICE_FILE, encoding="utf-8") as f:
+            name = f.read().strip()
+        return name if name in VOICES else "male"
+    except OSError:
+        return "male"
+
+
+VOICE_CHOICE = _load_choice()
+NEURAL_VOICE = os.getenv("ZEN_VOICE_NAME", "")   # set to force one voice for everything
+
+
+def voice_for(text):
+    """The voice for this sentence: the Urdu voice for Urdu script, otherwise the English one."""
+    if NEURAL_VOICE:
+        return NEURAL_VOICE
+    english, urdu = VOICES[VOICE_CHOICE]
+    return urdu if re.search(r"[\u0600-\u06FF]", text) else english
+
+
+def choose_voice(name):
+    """Switch voices ('male', 'female', 'british', 'american') and remember the choice."""
+    global VOICE_CHOICE
+    name = str(name).lower().strip()
+    name = {"man": "male", "boy": "male", "pakistani": "male", "desi": "male", "woman": "female", "girl": "female",
+            "lady": "female", "english": "british", "uk": "british", "us": "american", "usa": "american"}.get(name, name)
+    if name not in VOICES:
+        return None
+    VOICE_CHOICE = name
+    try:
+        os.makedirs(os.path.dirname(_CHOICE_FILE), exist_ok=True)
+        with open(_CHOICE_FILE, "w", encoding="utf-8") as f:
+            f.write(name)
+    except OSError:
+        pass
+    return name
 RATE = int(os.getenv("ZEN_VOICE_RATE", "0"))  # -10 slow ... 10 fast (0: normal speed, clearest)
 SAMPLE_RATE = 24000
 CACHE_DIR = os.path.join(os.getenv("ZEN_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
@@ -344,7 +392,7 @@ class _AudioJob:
         cache = None
         try:
             if len(self.text) <= CACHE_MAX_CHARS:
-                key = hashlib.sha1(f"{NEURAL_VOICE}|{RATE}|{self.text}".encode()).hexdigest()
+                key = hashlib.sha1(f"{voice_for(self.text)}|{RATE}|{self.text}".encode()).hexdigest()
                 cache = os.path.join(CACHE_DIR, key + ".mp3")
                 if os.path.exists(cache):
                     with open(cache, "rb") as f:
@@ -368,7 +416,7 @@ class _AudioJob:
     async def _fetch(self):
         import edge_tts
         rate = f"{'+' if RATE >= 0 else ''}{RATE * 5}%"
-        async for chunk in edge_tts.Communicate(self.text, NEURAL_VOICE, rate=rate).stream():
+        async for chunk in edge_tts.Communicate(self.text, voice_for(self.text), rate=rate).stream():
             if chunk["type"] == "audio":
                 self._add(chunk["data"])
 

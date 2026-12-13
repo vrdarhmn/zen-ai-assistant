@@ -1236,6 +1236,31 @@ class TestVoiceRound(unittest.TestCase):
             self.assertEqual(places.category_of(text), "clothes")
 
 
+class TestAccents(unittest.TestCase):
+    def test_voice_follows_the_language(self):
+        import os, tempfile, voice
+        saved = (voice._CHOICE_FILE, voice.VOICE_CHOICE, voice.NEURAL_VOICE)
+        voice._CHOICE_FILE = os.path.join(tempfile.mkdtemp(), "voice_choice.txt")
+        voice.NEURAL_VOICE = ""
+        try:
+            self.assertEqual(voice.choose_voice("pakistani"), "male")
+            self.assertEqual(voice.voice_for("Hello Warda"), "en-IN-PrabhatNeural")
+            self.assertEqual(voice.voice_for("آپ کیسی ہیں"), "ur-PK-AsadNeural")
+            self.assertEqual(voice.choose_voice("girl"), "female")
+            self.assertEqual(voice.voice_for("آپ کیسی ہیں"), "ur-PK-UzmaNeural")
+            self.assertIsNone(voice.choose_voice("robot"))
+            self.assertEqual(router.route("change your voice to british").args, {"voice": "british"})
+        finally:
+            voice._CHOICE_FILE, voice.VOICE_CHOICE, voice.NEURAL_VOICE = saved
+
+    def test_accented_name_wakes_only_after_hey(self):
+        import listener
+        self.assertEqual(listener.wake_index(["hey", "jen", "what"]), 1)
+        self.assertEqual(listener.wake_index(["okay", "seen"]), 1)
+        self.assertIsNone(listener.wake_index(["i", "have", "seen", "it"]))
+        self.assertEqual(listener.after_name("زین ٹائم کیا ہے"), "ٹائم کیا ہے")
+
+
 class TestKnowledge(TempData):
     """RAG over your own files. Keyword mode here, so no internet or Ollama is needed."""
 
