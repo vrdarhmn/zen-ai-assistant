@@ -1,0 +1,20 @@
+name: Feature idea
+description: Something new Zen could do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: idea
+    attributes:
+      label: What should Zen be able to do?
+      placeholder: Read my WhatsApp messages aloud when I ask "any new messages?"
+    validations:
+      required: true
+  - type: textarea
+    id: say
+    attributes:
+      label: What would you say to it?
+      description: A few example commands, in English or Urdu.
+  - type: textarea
+    id: why
+    attributes:
+      label: Why is it useful?

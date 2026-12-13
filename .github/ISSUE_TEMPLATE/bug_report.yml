@@ -1,0 +1,42 @@
+name: Bug report
+description: Zen did something wrong, crashed, or misheard you
+labels: [bug]
+body:
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: What you said or typed, and what Zen did or answered.
+      placeholder: I said "how far is Dolmen Mall" and Zen gave a route to France.
+    validations:
+      required: true
+  - type: textarea
+    id: expected
+    attributes:
+      label: What did you expect?
+    validations:
+      required: true
+  - type: dropdown
+    id: how
+    attributes:
+      label: How did you give the command?
+      options:
+        - Voice ("Hey Zen")
+        - Typed in the Zen window
+        - Mic button
+    validations:
+      required: true
+  - type: dropdown
+    id: brain
+    attributes:
+      label: Which brain was answering?
+      options:
+        - Gemini (online)
+        - Offline (Ollama)
+        - Not sure
+  - type: textarea
+    id: log
+    attributes:
+      label: Voice log (optional)
+      description: The last lines of data/voice.log. Remove anything personal first, and never paste your .env file or API keys.
+      render: text
