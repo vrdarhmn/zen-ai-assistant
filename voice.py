@@ -25,7 +25,7 @@ import time
 from concurrent.futures import ThreadPoolExecutor
 
 NEURAL_VOICE = os.getenv("ZEN_VOICE_NAME", "en-GB-RyanNeural")
-RATE = int(os.getenv("ZEN_VOICE_RATE", "1"))  # -10 slow ... 10 fast
+RATE = int(os.getenv("ZEN_VOICE_RATE", "0"))  # -10 slow ... 10 fast (0: normal speed, clearest)
 SAMPLE_RATE = 24000
 CACHE_DIR = os.path.join(os.getenv("ZEN_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
                          "voice_cache")
@@ -205,17 +205,26 @@ class Speaker:
 
 
 class _PcmOut:
-    """An always-open speaker fed from memory: no start-up delay per sentence."""
+    """An always-open speaker fed from memory: no start-up delay per sentence.
+
+    Smooth on a slow connection or a busy laptop: it waits for a little audio before it starts
+    (PREBUFFER), and if the audio runs short mid-sentence it pauses briefly to refill (REFILL)
+    instead of stuttering through tiny gaps."""
+
+    PREBUFFER = 0.5   # seconds of audio ready before a sentence starts
+    REFILL = 0.3      # seconds to collect again after running dry mid-sentence
 
     def __init__(self):
         import miniaudio
         self.samples = array.array("h")
         self.pos = 0
+        self.ready = False     # False: hold (play silence) until enough audio is buffered
+        self.complete = True   # all of the sentence's audio has arrived
         self.level = 0.0     # loudness of the audio being played, 0..1
         self.bands = _QUIET  # its spectrum: 8 bands, low to high, each 0..1
         self.lock = threading.Lock()
         self.device = miniaudio.PlaybackDevice(output_format=miniaudio.SampleFormat.SIGNED16, nchannels=1,
-                                               sample_rate=SAMPLE_RATE, buffersize_msec=80)
+                                               sample_rate=SAMPLE_RATE, buffersize_msec=200)
         feed = self._feed()
         next(feed)
         self.device.start(feed)
@@ -224,22 +233,35 @@ class _PcmOut:
         frames = yield b""
         while True:
             with self.lock:
-                chunk = self.samples[self.pos:self.pos + frames]
-                self.pos += len(chunk)
+                ahead = len(self.samples) - self.pos
+                need = self.PREBUFFER if self.pos == 0 else self.REFILL
+                if not self.ready and (self.complete or ahead >= need * SAMPLE_RATE):
+                    self.ready = True
+                if self.ready and not self.complete and ahead < frames:
+                    self.ready = False   # ran dry before the end: wait for more instead of stuttering
+                if self.ready:
+                    chunk = self.samples[self.pos:self.pos + frames]
+                    self.pos += len(chunk)
+                else:
+                    chunk = array.array("h")
             self.level = _loudness(chunk)
             self.bands = _bands(chunk) if self.level > 0.01 else _QUIET
-            if len(chunk) < frames:  # nothing (more) to say: silence
+            if len(chunk) < frames:  # nothing (more) to say yet: silence
                 chunk.extend(array.array("h", bytes(2 * (frames - len(chunk)))))
             frames = yield chunk
 
     def play_stream(self, job, cancelled):
         """Play a sentence while its audio is still arriving, decoding as it comes."""
         with self.lock:
-            self.samples, self.pos = array.array("h"), 0
-        queued = 0
+            self.samples, self.pos, self.ready, self.complete = array.array("h"), 0, False, False
+        queued, last_decode = 0, 0.0
         for mp3_so_far, finished in job.progress():
             if cancelled():
                 break
+            # decoding the whole sentence so far is costly: at most ~6 times a second until the end
+            if not finished and time.time() - last_decode < 0.15 and queued >= self.PREBUFFER * SAMPLE_RATE:
+                continue
+            last_decode = time.time()
             try:
                 decoded = _decode(mp3_so_far)
             except Exception:
@@ -251,7 +273,11 @@ class _PcmOut:
             if usable > queued:
                 with self.lock:
                     self.samples.extend(decoded[queued:usable])
+                    if not finished and len(self.samples) >= self.PREBUFFER * SAMPLE_RATE and self.pos == 0:
+                        self.ready = True
                 queued = usable
+        with self.lock:
+            self.complete = True
         while True:
             with self.lock:
                 if cancelled():
@@ -259,7 +285,7 @@ class _PcmOut:
                 if self.pos >= len(self.samples):
                     break
             time.sleep(0.02)
-        time.sleep(0.09)  # let the device's buffer drain
+        time.sleep(0.22)  # let the device's buffer drain
 
 
 _QUIET = [0.0] * 8

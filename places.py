@@ -164,6 +164,7 @@ CATEGORIES = {
     "dessert": [("shop", "bakery|confectionery|pastry|ice_cream"), ("amenity", "ice_cream")],
     "shopping": [("shop", "mall|department_store|supermarket|clothes|shoes|electronics|mobile_phone|books|gift|jewelry")],
     "mall": [("shop", "mall|department_store")],
+    "clothes": [("shop", "clothes|boutique|fashion|fashion_accessories|shoes|fabric|tailor")],
     "grocery": [("shop", "supermarket|convenience|greengrocer|grocery")],
     "hotel": [("tourism", "hotel|guest_house|hostel|motel|apartment")],
     "university": [("amenity", "university|college")],
@@ -196,12 +197,15 @@ ALIASES = {
     "salons": "salon", "parlour": "salon", "bakery": "dessert", "ice cream": "dessert", "sweets": "dessert",
     "pizza": "food", "burger": "food", "biryani": "food", "everything": "everything", "anything": "everything",
     "shopping mall": "mall", "shopping malls": "mall", "shopping centre": "mall", "shopping center": "mall",
-    "coffee shop": "cafe", "coffee shops": "cafe", "tea": "cafe", "chai": "cafe", "dhaba": "food",
+    "clothing": "clothes", "clothing shop": "clothes", "clothing shops": "clothes", "clothing store": "clothes",
+    "clothes shop": "clothes", "clothes shops": "clothes", "boutique": "clothes", "boutiques": "clothes",
+    "fashion": "clothes", "dresses": "clothes", "dress": "clothes", "shoes": "clothes", "shoe shop": "clothes",
+    "shoe shops": "clothes", "garments": "clothes", "kapray": "clothes",     "coffee shop": "cafe", "coffee shops": "cafe", "tea": "cafe", "chai": "cafe", "dhaba": "food",
 }
 FOOD_KINDS = {"pizza", "burger", "burgers", "biryani", "bbq", "chinese", "italian", "pakistani", "indian", "sushi",
               "shawarma", "chicken", "steak", "seafood", "karahi", "nihari", "haleem", "paratha", "sandwich", "pasta"}
 PLURAL = {"food": "food places", "fast food": "fast food places", "cafe": "cafes", "dessert": "dessert shops",
-          "shopping": "shops", "mall": "malls", "grocery": "grocery stores", "hotel": "hotels", "university": "universities",
+          "shopping": "shops", "mall": "malls", "clothes": "clothing shops", "grocery": "grocery stores", "hotel": "hotels", "university": "universities",
           "school": "schools", "hospital": "hospitals and clinics", "pharmacy": "pharmacies", "atm": "ATMs and banks",
           "bank": "banks", "petrol": "petrol pumps", "mosque": "mosques", "park": "parks", "gym": "gyms",
           "library": "libraries", "police": "police stations", "bus": "bus stops", "parking": "parking spots",
@@ -385,6 +389,9 @@ MODES = {"driving": "car", "car": "car", "drive": "car", "walking": "foot", "wal
 def _resolve(destination, here):
     """Turn 'number 2', 'the nearest pharmacy' or 'Dolmen Mall Clifton' into (name, lat, lon)."""
     text = re.sub(r"^(?:(?:walk|drive|cycle|bike|go|get|travel)(?:ing)?\s+)?(?:to\s+)?", "", str(destination).strip(), flags=re.I).rstrip("?.! ")
+    # "lucky one mall from my place", "the airport from here": the start is always where the user is
+    text = re.sub(r"\s+(?:from|to)\s+(?:my\s+(?:place|home|house|flat|location|current location|position)|here|me|"
+                  r"where i am|where i'm|my|this place)\s*$", "", text, flags=re.I).strip()
     if text.lower() in ("it", "there", "that", "that place", "this place", "the place", "here", "the route", "the way", "") and _last_target:
         return _last_target[0]
     if text.lower() in ("it", "there", "that", "that place", "this place", "the place", "") and _last_places:
@@ -416,6 +423,13 @@ def _resolve(destination, here):
     results = _nominatim("search", q=text, limit=5, viewbox=box, bounded=1) or _nominatim("search", q=text, limit=5)
     if not results:
         return None
+    # "lucky one" finds shops inside "Lucky One Mall" ("Reebok - Lucky One Mall"): go to the mall itself
+    inside = [r.get("name", "").rsplit(" - ", 1)[-1] for r in results if " - " in (r.get("name") or "")]
+    host = max(set(inside), key=inside.count) if inside else ""
+    if host and text.lower() in host.lower() and host.lower() != text.lower():
+        whole = _nominatim("search", q=host, limit=1, viewbox=box, bounded=1)
+        if whole:
+            results = whole
     best = results[0]
     return best.get("name") or text, float(best["lat"]), float(best["lon"])
 

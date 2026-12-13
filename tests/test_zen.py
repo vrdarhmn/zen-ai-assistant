@@ -1199,6 +1199,43 @@ class TestLearnMyVoice(unittest.TestCase):
             self.assertTrue(re.search(pattern, text))
 
 
+class TestVoiceRound(unittest.TestCase):
+    """From Warda speaking to Zen: what it heard vs what it did."""
+
+    def test_from_my_place_is_not_part_of_the_name(self):
+        import places
+        asked = []
+        saved = places._nominatim
+        places._nominatim = lambda path, **k: asked.append(k.get("q")) or [{"name": "Lucky One Mall", "lat": "24.93", "lon": "67.09"}]
+        try:
+            for said in ("lucky one mall from my place", "lucky one mall from here", "lucky one mall from my"):
+                asked.clear()
+                self.assertEqual(places._resolve(said, (24.87, 67.07))[0], "Lucky One Mall")
+                self.assertEqual(asked[0], "lucky one mall")
+        finally:
+            places._nominatim = saved
+
+    def test_a_shop_inside_a_mall_means_the_mall(self):
+        import places
+        saved = places._nominatim
+
+        def fake(path, q="", **k):
+            if q == "lucky one":
+                return [{"name": "Reebok - Lucky One Mall", "lat": "1", "lon": "1"},
+                        {"name": "Shoe Planet - Lucky One Mall", "lat": "1", "lon": "1"}]
+            return [{"name": "Lucky One Mall", "lat": "2", "lon": "2"}]
+        places._nominatim = fake
+        try:
+            self.assertEqual(places._resolve("lucky one", (24.87, 67.07)), ("Lucky One Mall", 2.0, 2.0))
+        finally:
+            places._nominatim = saved
+
+    def test_clothing_shops(self):
+        import places
+        for text in ("the nearest clothing shop near me", "boutiques", "shoe shop", "clothes"):
+            self.assertEqual(places.category_of(text), "clothes")
+
+
 class TestKnowledge(TempData):
     """RAG over your own files. Keyword mode here, so no internet or Ollama is needed."""
 
