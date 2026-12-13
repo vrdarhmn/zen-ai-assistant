@@ -50,7 +50,10 @@ ROUTES = [
     (r"^(?:please )?show (?:me )?(?:it|that|the (?:route|way|directions)(?: to (?P<destination>.+?))?|(?:the )?(?:way|route|directions) to (?P<destination2>.+?)|(?P<destination3>.+?)) on (?:the |a )?map$",
      "show_on_map", {}, {}, lambda g: {"destination": g.get("destination") or g.get("destination3") or "it"}),
     (r"\b(?:how(?:'s| is) (?:the )?traffic|traffic|is there (?:any )?traffic) (?:to|on the way to|towards|for) (?P<destination>.+)$", "traffic", {}, {}, None),
-    (r"\b(?:(?:give me |get |show me )?(?:the )?(?:(?:shortest|fastest|quickest) (?:way|path|route)|(?:best )?(?:directions|route)) to|navigate to|take me to|how (?:do|can|should) (?:i|we) get to|how (?:far|long) (?:is it )?(?:to|is))"
+    (r"\bhow (?:long|far) (?:would it take |will it take |does it take |is it )?(?:to |if i )?(?P<mode>walk|drive|cycle|bike)(?: there| to (?P<destination>.+?))?\??$", "directions", {}, {},
+     lambda g: {"destination": g.get("destination") or "there",
+                "mode": {"walk": "walking", "drive": "driving", "cycle": "cycling", "bike": "cycling"}[g["mode"]]}),
+    (r"\b(?:(?:give me |get |show me )?(?:the )?(?:(?:shortest|fastest|quickest) (?:way|path|route)|(?:best )?(?:directions|route)) to|navigate to|take me to|how (?:do|can|should) (?:i|we) get to|how far (?:is it )?(?:to|is)|how long (?:is it|does it take|will it take|would it take) to(?: get to| go to| reach)?)"
      r" (?P<destination>.+?)(?: by (?P<mode>car|walking|foot|bike|bicycle|cycling)| on (?P<mode2>foot))?\??$", "directions", {}, {},
      lambda g: {**g, "mode": {"car": "driving", "foot": "walking", "bike": "cycling", "bicycle": "cycling"}.get(g.get("mode", ""), g.get("mode", "driving"))}),
     (r"^(?:(?:please )?(?:find|show|list|search for|look for|get|recommend|suggest|any|are there|is there|what are|tell me)(?: me)?(?: some| any| a| an| the| good)? )?"
@@ -166,7 +169,10 @@ ROUTES = [
     (r"\b(?:forecast|weather this week|weather tomorrow)(?: (?:in|for|of|at) (?P<city>.+))?", "weather_forecast", {}, {}, None),
     (r"^(?:how(?:'s| is) the )?(?P<city>[a-z .]+?) weather$", "weather", {}, {}, None),
     (r"\b(?:weather|temperature)(?: like)?(?: today| now| outside)?(?: (?:in|of|for|at) (?P<city>[a-z .]+?))?(?: today| now)?$", "weather", {}, {}, None),
-    (r"\bnews(?: today)?(?: (?:about|on|of|regarding) (?P<topic>.+))?$", "news", {}, {}, None),
+    (r"\b(?P<topic>tech|technology|sports?|cricket|football|business|science|health|ai|pakistan|world|gaming|entertainment) (?:news|headlines)\b", "news", {}, {},
+     lambda g: {"topic": {"tech": "technology", "ai": "artificial intelligence", "sport": "sports"}.get(g["topic"].lower(), g["topic"])}),
+    (r"\b(?:news|headlines)(?: today)?(?: (?:about|on|of|in|from|for|regarding) (?:the )?(?P<topic>.+?))?(?: today)?\??$", "news", {}, {},
+     lambda g: {"topic": {"tech": "technology", "ai": "artificial intelligence"}.get(g.get("topic", "").lower(), g.get("topic", ""))} if g.get("topic") else {}),
     (r"\b(?:headlines|latest news)\b", "news", {}, {}, None),
 
     # words, translation, maths, money

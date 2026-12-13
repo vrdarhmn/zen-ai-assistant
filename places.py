@@ -272,8 +272,22 @@ def _needle(text):
     return t[:-1] if len(t) > 4 and t.endswith("s") else t
 
 
+_nearby_cache = {}   # (category, where, radius, cuisine, quick) -> (time, places): asking again is instant
+
+
 def find_nearby(category, lat, lon, radius=2000, cuisine="", quick=False):
     """Named places of a category, nearest first: [{name, lat, lon, distance, kind, tags}]."""
+    key = (category, round(lat, 3), round(lon, 3), radius, str(cuisine).lower(), quick)
+    hit = _nearby_cache.get(key)
+    if hit and time.time() - hit[0] < 600:
+        return [dict(p) for p in hit[1]]
+    found = _find_nearby(category, lat, lon, radius, cuisine, quick)
+    if found:
+        _nearby_cache[key] = (time.time(), found)
+    return [dict(p) for p in found]
+
+
+def _find_nearby(category, lat, lon, radius, cuisine, quick):
     tags = CATEGORIES[category]
     found, seen = [], set()
     for radius_try in ((radius,) if quick else (radius, radius * 3)):   # nothing close by: look a bit further
@@ -365,9 +379,11 @@ MODES = {"driving": "car", "car": "car", "drive": "car", "walking": "foot", "wal
 
 def _resolve(destination, here):
     """Turn 'number 2', 'the nearest pharmacy' or 'Dolmen Mall Clifton' into (name, lat, lon)."""
-    text = str(destination).strip()
-    if text.lower() in ("it", "there", "that", "that place", "the route", "the way") and _last_target:
+    text = re.sub(r"^(?:(?:walk|drive|cycle|bike|go|get|travel)(?:ing)?\s+)?(?:to\s+)?", "", str(destination).strip(), flags=re.I).rstrip("?.! ")
+    if text.lower() in ("it", "there", "that", "that place", "this place", "the place", "here", "the route", "the way", "") and _last_target:
         return _last_target[0]
+    if text.lower() in ("it", "there", "that", "that place", "this place", "the place", ""):
+        raise LookupError("Where to? Name the place, or ask me what's nearby first.")
     pick = re.fullmatch(r"(?:number |no\.? |the )?(\d+|first|second|third|fourth|fifth)(?: one| place)?", text.lower())
     if pick:
         words = {"first": 1, "second": 2, "third": 3, "fourth": 4, "fifth": 5}
@@ -452,6 +468,9 @@ def directions(destination, mode="driving", show_map=False):
         return "I couldn't work out where we are. Is Windows location turned on?"
     here = (pos[0], pos[1])
     travel = MODES.get(str(mode).lower(), "car")
+    said = re.match(r"\s*(walk|cycl|bike|driv)", str(destination), re.I)   # "walk there" passed as the place
+    if said:
+        travel = {"walk": "foot", "cycl": "bike", "bike": "bike", "driv": "car"}[said.group(1).lower()]
     try:
         target = _resolve(destination, here)
     except LookupError as e:

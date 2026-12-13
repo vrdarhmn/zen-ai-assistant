@@ -999,6 +999,7 @@ class TestPlaces(unittest.TestCase):
         places.position = lambda fresh=False: (24.8700, 67.0600, 100.0, "windows")
         places._nominatim = lambda *a, **k: []   # never the real address service in tests
         places._last_places.clear()
+        places._nearby_cache.clear()
 
     def tearDown(self):
         p = self.places
@@ -1055,6 +1056,26 @@ class TestPlaces(unittest.TestCase):
                 self.assertEqual(router.route(text).skill, skill_name)
         self.assertEqual(router.route("how do I get to Frere Hall on foot").args["mode"], "walking")
         self.assertIsNone(router.route("what is the best way to learn python"))
+        self.assertIsNone(router.route("how long is the movie"))
+        cmd = router.route("how long to walk there")
+        self.assertEqual((cmd.skill, cmd.args), ("directions", {"destination": "there", "mode": "walking"}))
+        self.assertEqual(router.route("how long does it take to get to Clifton").args["destination"], "Clifton")
+
+    def test_walk_there_means_the_last_place_on_foot(self):
+        seen = []
+        self.places._osrm = lambda mode, here, there: seen.append((mode, there)) or [
+            {"distance": 700.0, "duration": 540.0, "legs": []}]
+        self.places._last_target[:] = [("Springs Cafe", 24.872, 67.062)]
+        reply = self.places.directions("walk there")
+        self.assertEqual(seen, [("foot", (24.872, 67.062))])
+        self.assertIn("Springs Cafe", reply)
+        self.places._last_target.clear()
+        self.assertIn("Where to", self.places.directions("there"))
+
+    def test_news_topics(self):
+        self.assertEqual(router.route("what's the latest news in tech").args, {"topic": "technology"})
+        self.assertEqual(router.route("tech news").args, {"topic": "technology"})
+        self.assertEqual(router.route("headlines").args, {})
 
 
 class TestKnowledge(TempData):
