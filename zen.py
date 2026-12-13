@@ -18,6 +18,7 @@ import argparse
 import datetime
 import os
 import queue
+import re
 import sys
 import threading
 import time
@@ -78,11 +79,56 @@ class Zen:
             try:
                 from listener import Listener
                 self.listener = Listener(use_wake_word=wake_word)
+                self.listener.on_mic_problem = self._mic_problem
+                self.listener.zen_speaking = lambda: bool(self.voice and self.voice.busy())
             except Exception as e:
                 print(f"(Microphone unavailable: {e}. Switching to typing mode.)")
                 self.text_mode = True
         skills.confirm = self.confirm  # risky skills ask before running
         self._brain_thread = None
+
+    def learn_voice(self):
+        """'Learn my voice': record the user saying "Hey Zen" three times and accept the way their
+        "Zen" sounds to the offline wake word from now on."""
+        import json
+        import listener as ears
+        spotter = self.listener and self.listener.spotter
+        if not spotter:
+            self.say("I can only learn your voice when the microphone and my offline wake word are on.")
+            return
+        recordings = []
+        for attempt in range(3):
+            self.say("Say: Hey Zen." if attempt == 0 else "Again, please: Hey Zen.")
+            self.done_speaking()
+            time.sleep(0.25)          # let the room go quiet after my voice
+            _chime()
+            self.emit("state", "listening")
+            frames = int(3.0 * ears.RATE / ears.FRAME)
+            recordings.append(b"".join(self.listener.mic.stream.read(ears.FRAME) for _ in range(frames)))
+            self.emit("state", "idle")
+        clear, heard_as = ears.learn_from_recordings(spotter.model, recordings)
+        new = {w for w in heard_as if heard_as.count(w) >= 2 or (clear == 0 and w)}
+        if new:
+            spotter.learned |= new
+            path = ears.learned_path()
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            with open(path, "w", encoding="utf-8") as f:
+                json.dump(sorted(spotter.learned), f)
+        if clear == 3:
+            self.say("I heard you clearly all three times. Just say Hey Zen whenever you need me.")
+        elif new:
+            self.say(f"Got it. Your Zen sounds like '{', '.join(sorted(new))}' to my ears, so I'll answer to "
+                     f"that too after 'hey'. Try it: say Hey Zen.")
+        elif clear:
+            self.say(f"I heard you {clear} of 3 times. Speak a little closer to the laptop and I'll catch it.")
+        else:
+            self.say("I couldn't hear you at all. Check that the microphone isn't muted, then say 'learn my "
+                     "voice' again. You can always type to me or press the mic button.")
+
+    def _mic_problem(self, message, quiet=False):
+        self.emit("notify", message)
+        if not quiet:
+            self.say(message)
 
     def emit(self, kind, data=None):
         if self.ui:
@@ -94,9 +140,9 @@ class Zen:
         text = str(text)
         print(f"Zen: {text}")
         life.trace_reply(text)
-        self.emit("zen", text)
-        if self.voice:
-            self.voice.say(text)
+        # the words appear on screen when Zen starts saying them, not seconds before
+        if not (self.voice and self.voice.say(text, on_start=lambda: self.emit("zen", text))):
+            self.emit("zen", text)
 
     def done_speaking(self):
         if self.voice:
@@ -150,7 +196,7 @@ class Zen:
         except queue.Empty:
             return ""
 
-    def _hear(self, timeout=6):
+    def _hear(self, timeout=8):
         self.emit("state", "listening")
         text = self.listener.hear(timeout=timeout)
         self.emit("state", "idle")
@@ -185,7 +231,7 @@ class Zen:
         if self.interrupted or self.follow_up or not self.listener.wake_word:
             quick = self.follow_up and not self.interrupted
             self.interrupted = self.follow_up = False
-            text = self._hear(timeout=4 if quick else 6)
+            text = self._hear(timeout=6 if quick else 8)
             if text or not self.listener.wake_word:
                 return text
         self.emit("state", "sleeping")
@@ -244,6 +290,11 @@ class Zen:
         if pending:
             life.trace_begin(query, "instant")
             self.say(pending)
+            return True
+
+        if re.search(r"\b(?:learn|train|recogni[sz]e|remember) my voice\b|\btrain (?:the |your )?wake ?word\b", text):
+            life.trace_begin(query, "instant")
+            self.learn_voice()
             return True
 
         both = router.split_commands(query)   # "set a timer for 10 minutes and add milk to my tasks"

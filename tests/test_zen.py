@@ -1140,6 +1140,65 @@ class TestRound3Fixes(unittest.TestCase):
         self.assertEqual(places.category_of("shops"), "shopping")
 
 
+class TestDeadMicrophone(unittest.TestCase):
+    """A muted or stolen microphone sends exact zeros: Zen reopens it, then says so."""
+
+    def test_reopens_then_warns_then_recovers(self):
+        import listener
+
+        class FakeMic:
+            opened = 0
+            stream = None
+
+            def __enter__(self):
+                FakeMic.opened += 1
+                return self
+
+            def __exit__(self, *a):
+                pass
+
+        class FakeSR:
+            Microphone = staticmethod(lambda **k: FakeMic())
+
+        ear = listener.Listener.__new__(listener.Listener)
+        ear.sr, ear.mic = FakeSR(), FakeMic()
+        said = []
+        ear.on_mic_problem = lambda message, quiet=False: said.append(message)
+        silent = bytes(listener.FRAME * 2)
+        frames = int(listener.Listener.DEAD_AFTER * 2 * listener.RATE / listener.FRAME) + 2
+        for _ in range(frames):
+            ear._watch_silence(silent)
+        self.assertEqual(FakeMic.opened, 1)                 # reopened once after 4 s
+        self.assertEqual(len(said), 1)                       # then warned once
+        self.assertIn("mute", said[0])
+        for _ in range(frames):
+            ear._watch_silence(silent)
+        self.assertEqual(len(said), 1)                       # never nags
+        ear._watch_silence(b"\x02\x00" * listener.FRAME)   # a muted mic's faint hiss still counts as dead
+        self.assertEqual(len(said), 1)
+        voice = b"\x00\x04" * listener.FRAME                # peaks of 1024: someone talking
+        for _ in range(6):                                   # half a second of real sound
+            ear._watch_silence(voice)
+        self.assertEqual(said[-1], "My microphone is working again.")
+        ear._watch_silence(voice)
+        self.assertEqual(len(said), 2)
+
+
+class TestLearnMyVoice(unittest.TestCase):
+    def test_learned_soundalike_wakes_only_after_hey(self):
+        import listener
+        self.assertEqual(listener.wake_index(["hey", "zen"]), 1)
+        self.assertEqual(listener.wake_index(["hey", "then", "what", "time"], {"then"}), 1)
+        self.assertIsNone(listener.wake_index(["and", "then", "we", "left"], {"then"}))   # no false wakes
+        self.assertIsNone(listener.wake_index(["hey", "then"]))                           # not learned yet
+
+    def test_route(self):
+        import re
+        pattern = r"\b(?:learn|train|recogni[sz]e|remember) my voice\b|\btrain (?:the |your )?wake ?word\b"
+        for text in ("learn my voice", "recognize my voice", "train the wake word"):
+            self.assertTrue(re.search(pattern, text))
+
+
 class TestKnowledge(TempData):
     """RAG over your own files. Keyword mode here, so no internet or Ollama is needed."""
 

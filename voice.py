@@ -93,10 +93,13 @@ class Speaker:
         threading.Thread(target=self._play_loop, daemon=True, name="voice-play").start()
 
     # ---- public -------------------------------------------------------------
-    def say(self, text):
+    def say(self, text, on_start=None):
+        """Queue a sentence. on_start() runs the moment it starts playing (so the screen can show the
+        text in step with the voice); it also runs if the sentence is skipped, so no text is lost.
+        Returns False when there was nothing speakable (then on_start is not called)."""
         text = _speakable(text)
         if not text:
-            return
+            return False
         with self.lock:
             self.pending += 1
             gen = self.gen
@@ -104,7 +107,8 @@ class Speaker:
         if self.neural:
             audio = _AudioJob(text)
             self.synth_pool.submit(audio.run)
-        self.play_q.put((gen, audio, text))
+        self.play_q.put((gen, audio, text, on_start))
+        return True
 
     def busy(self):
         return self.pending > 0
@@ -151,7 +155,16 @@ class Speaker:
             sapi = None
         n = 0
         while True:
-            gen, audio, text = self.play_q.get()
+            gen, audio, text, on_start = self.play_q.get()
+            started = [False]
+
+            def start():   # show the words as they're spoken (once)
+                if on_start and not started[0]:
+                    started[0] = True
+                    try:
+                        on_start()
+                    except Exception:
+                        pass
             try:
                 if gen != self.gen:
                     continue
@@ -161,6 +174,7 @@ class Speaker:
                     if audio.first_chunk() and not cancelled():
                         if self.on_speaking:
                             self.on_speaking(True)
+                        start()
                         self.out.play_stream(audio, cancelled)
                         continue
                 mp3 = audio.all_audio() if audio is not None else None
@@ -171,6 +185,7 @@ class Speaker:
                     continue
                 if self.on_speaking:
                     self.on_speaking(True)
+                start()
                 if mp3:
                     n += 1
                     _play_mp3_file(mp3, f"jv{n}", cancelled)
@@ -183,6 +198,7 @@ class Speaker:
             except Exception as e:
                 print(f"(speech error: {e})")
             finally:
+                start()   # skipped or failed: still show the words
                 self._done()
                 if self.on_speaking and self.play_q.empty() and not self.busy():
                     self.on_speaking(False)

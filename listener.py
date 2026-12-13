@@ -15,6 +15,7 @@ Three ways to hear "Hey Zen", best first:
 import array
 import json
 import os
+import time
 import re
 import zipfile
 
@@ -27,6 +28,28 @@ SPOTTER_NAME = "vosk-model-small-en-us-0.15"
 SPOTTER_MODEL = os.getenv("ZEN_SPOTTER_MODEL", os.path.join(HERE, "models", SPOTTER_NAME))
 SPOTTER_URL = f"https://alphacephei.com/vosk/models/{SPOTTER_NAME}.zip"
 LANGUAGE = os.getenv("ZEN_LANGUAGE", "en-IN")
+
+
+def voice_log(event):
+    """A short diary of what the microphone heard (data/voice.log), to find out why a voice command was
+    missed. Kept small, and nothing is written in incognito."""
+    try:
+        import life
+        if life.private():
+            return
+    except Exception:
+        pass
+    try:
+        folder = os.getenv("ZEN_DATA_DIR") or os.path.join(HERE, "data")
+        path = os.path.join(folder, "voice.log")
+        if os.path.exists(path) and os.path.getsize(path) > 200_000:
+            os.replace(path, path + ".old")
+        with open(path, "a", encoding="utf-8") as f:
+            f.write(time.strftime("%Y-%m-%d %H:%M:%S ") + str(event) + "\n")
+    except OSError:
+        pass
+
+
 # How speech recognition tends to write the name: "Zen", "Xen", "Zenn".
 NAME = re.compile(r"\b(?:(?:hey|hi|ok|okay)\s+)?(?:zen|xen|zenn)\b[\s,.]*", re.I)
 
@@ -45,12 +68,14 @@ class NameSpotter:
     """Listens to raw audio, offline, and says when someone called "Zen"."""
 
     MAX_BYTES = RATE * 2 * 15   # keep at most 15 s of the current phrase
+    learned = frozenset()       # replaced per user by load_learned()
 
     def __init__(self, model_dir=SPOTTER_MODEL):
         import vosk
         vosk.SetLogLevel(-1)
         self.vosk = vosk
         self.model = vosk.Model(model_dir)
+        self.learned = load_learned()   # how this user's "Zen" sounds to the spotter ("learn my voice")
         self.reset()
 
     def reset(self):
@@ -69,12 +94,58 @@ class NameSpotter:
         result = json.loads(self.rec.Result())
         phrase, self.phrase = bytes(self.phrase), bytearray()
         words = [w.get("word") for w in result.get("result", [])]
-        if "zen" in words:
+        at = wake_index(words, self.learned)
+        if at is not None:
             self.heard = phrase
-            # Anything after the last "Zen" ("[unk]" = words it doesn't know) is a command.
-            self.said_more = words[::-1].index("zen") > 0  # words after the last "zen"
+            # Anything after the name ("[unk]" = words it doesn't know) is a command.
+            self.said_more = at < len(words) - 1
             return True
         return False
+
+
+CALLS = ("hey", "okay", "ok", "hi")
+
+
+def wake_index(words, learned=()):
+    """Where the name is in the spotter's words: "zen" anywhere, or a word this user's "Zen" sounds
+    like (learned with "learn my voice") right after "hey"/"okay". None if the name isn't there."""
+    for i in range(len(words) - 1, -1, -1):
+        if words[i] == "zen" or (words[i] in learned and i > 0 and words[i - 1] in CALLS):
+            return i
+    return None
+
+
+def learned_path():
+    return os.path.join(os.getenv("ZEN_DATA_DIR") or os.path.join(HERE, "data"), "wake_words.json")
+
+
+def load_learned():
+    try:
+        with open(learned_path(), encoding="utf-8") as f:
+            return set(json.load(f))
+    except (OSError, ValueError):
+        return set()
+
+
+def learn_from_recordings(model, recordings):
+    """Given a few recordings of the user saying "Hey Zen", return (times "zen" was heard, the words their
+    "Zen" sounded like instead). Those words are then accepted after "hey"/"okay"."""
+    import vosk
+    clear, heard_as = 0, []
+    for pcm in recordings:
+        rec = vosk.KaldiRecognizer(model, RATE, GRAMMAR)
+        rec.SetWords(True)
+        rec.AcceptWaveform(bytes(pcm))
+        words = [w.get("word") for w in json.loads(rec.FinalResult()).get("result", [])]
+        voice_log(f"learning my voice: heard {words}")
+        if "zen" in words:
+            clear += 1
+            continue
+        for i, w in enumerate(words):
+            if i > 0 and words[i - 1] in CALLS and w not in CALLS and w != "[unk]":
+                heard_as.append(w)
+                break
+    return clear, heard_as
 
 
 def download_spotter(model_dir=SPOTTER_MODEL, url=SPOTTER_URL):
@@ -104,8 +175,9 @@ class Listener:
         import speech_recognition as sr
         self.sr = sr
         self.recognizer = sr.Recognizer()
-        self.recognizer.pause_threshold = 0.7        # stop listening sooner after you finish
-        self.recognizer.non_speaking_duration = 0.4
+        # Patient: a pause to think mid-sentence doesn't cut you off (ZEN_PAUSE seconds of quiet ends it)
+        self.recognizer.pause_threshold = float(os.getenv("ZEN_PAUSE", "1.3"))
+        self.recognizer.non_speaking_duration = 0.6
         self.recognizer.dynamic_energy_threshold = True
         self.mic = sr.Microphone(sample_rate=RATE, chunk_size=FRAME)
         self.mic.__enter__()  # keep the microphone open: no start-up delay per command
@@ -153,6 +225,7 @@ class Listener:
         frame = self.mic.stream.read(FRAME)
         samples = array.array("h", frame)[::8]
         self.level = min(1.0, (sum(x * x for x in samples) / max(1, len(samples))) ** 0.5 / 4000)
+        self._watch_silence(frame)
         if self.spotter:
             return self.spotter.feed(frame)
         import numpy as np
@@ -161,6 +234,64 @@ class Listener:
             self.wake_model.reset()
             return True
         return False
+
+    # ---- a microphone that went dead ------------------------------------------------
+    # A real microphone always hears a little noise. (Near) zeros mean the sound is cut off before it
+    # reaches us: the laptop's mic-mute key, another app holding the mic, or a headset that was
+    # unplugged. Reopen the microphone; if it stays silent, tell the user instead of ignoring them.
+    DEAD_AFTER = 15.0  # seconds of near silence before reopening; twice that before a note on screen
+    # (noise-suppressed mics send zeros in a quiet room, so this must be patient and never nag)
+    DEAD_PEAK = 16     # a working mic in a quiet room still peaks in the hundreds; a muted one stays near 0
+    WARN_EVERY = 600   # seconds: say it at most this often
+
+    def _watch_silence(self, frame):
+        if self.zen_speaking():   # Zen's own voice says nothing about the microphone
+            return
+        samples = array.array("h", bytes(frame))
+        peak = max(max(samples, default=0), -min(samples, default=0))
+        if peak > self.DEAD_PEAK:
+            self._loud_frames = getattr(self, "_loud_frames", 0) + 1
+            if self._loud_frames < 3:   # a lone click (e.g. reopening the mic) isn't a working microphone
+                return
+            if getattr(self, "_mic_warned", False) and self._loud_frames >= 6:   # half a second of real sound
+                self._mic_warned = False
+                if self.on_mic_problem:
+                    self.on_mic_problem("My microphone is working again.", quiet=True)
+            self._silent_frames = 0   # the mic is alive
+            return
+        self._loud_frames = 0
+        self._silent_frames = getattr(self, "_silent_frames", 0) + 1
+        seconds = self._silent_frames * FRAME / RATE
+        if seconds >= self.DEAD_AFTER and not getattr(self, "_reopened", False):
+            self._reopened = True
+            self._reopen_mic()
+        elif seconds >= self.DEAD_AFTER * 2 and not getattr(self, "_mic_warned", False):
+            self._mic_warned = True
+            self._reopened = False   # try reopening again next time it goes quiet
+            self._silent_frames = 0
+            now = time.time()
+            if self.on_mic_problem and now - getattr(self, "_warned_at", -1e9) >= self.WARN_EVERY:
+                self._warned_at = now
+                self.on_mic_problem("I haven't heard any sound from the microphone for a while. If you're talking "
+                                    "to me, check the mic mute key or whether another app is using it.", quiet=True)
+
+    zen_speaking = staticmethod(lambda: False)   # set by Zen: True while it is talking
+
+    on_mic_problem = None   # callback(message, quiet=False), set by Zen to show (and say) it
+
+    def _reopen_mic(self):
+        try:
+            fresh = self.sr.Microphone(sample_rate=RATE, chunk_size=FRAME)   # the current default device
+            fresh.__enter__()
+        except Exception as e:   # keep the old one rather than none at all
+            print(f"(Couldn't reopen the microphone: {e})")
+            return
+        old, self.mic = self.mic, fresh
+        try:
+            old.__exit__(None, None, None)
+        except Exception:
+            pass
+        print("(Reopened the microphone.)")
 
     def wait_for_wake_word(self, poll=None):
         """Block until the wake word is heard. poll() returning text (e.g. typed in the HUD) wins.
@@ -177,7 +308,9 @@ class Listener:
                     if typed:
                         return typed
                 if self.heard_wake_word():
-                    return self._rest_of_phrase()
+                    rest = self._rest_of_phrase()
+                    voice_log(f"woke on the name; same breath: {rest!r}")
+                    return rest
         # Online name spotting: listen to phrases and wake on one that contains "Zen".
         while True:
             if poll:
@@ -197,13 +330,16 @@ class Listener:
         return after_name(self._transcribe(audio)) or ""
 
     # ---- speech to text ---------------------------------------------------------
-    def hear(self, timeout=6, limit=12):
+    def hear(self, timeout=8, limit=25):
         """Listen for one phrase and return it as text ("" if nothing understood)."""
         try:
             audio = self.recognizer.listen(self.mic, timeout=timeout, phrase_time_limit=limit)
         except self.sr.WaitTimeoutError:
+            voice_log(f"listened {timeout}s: no speech (sound level never passed {self.recognizer.energy_threshold:.0f})")
             return ""
-        return self._transcribe(audio)
+        text = self._transcribe(audio)
+        voice_log(f"heard {len(audio.frame_data) / (2 * RATE):.1f}s of speech -> {text!r}")
+        return text
 
     def _transcribe(self, audio):
         sr = self.sr
@@ -211,8 +347,9 @@ class Listener:
             return self.recognizer.recognize_google(audio, language=LANGUAGE)
         except sr.UnknownValueError:
             return ""
-        except sr.RequestError:
+        except sr.RequestError as e:
             print("(speech recognition service unreachable)")
+            voice_log(f"speech recognition service unreachable: {e}")
             return ""
 
 
