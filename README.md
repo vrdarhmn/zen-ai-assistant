@@ -1,6 +1,6 @@
 # Z.E.N. (Zero-Effort Navigator)
 
-**Zen** is a hands-free AI assistant for Windows, with **Google Gemini** (free tier) as its brain. It has **96 skills**, an animated desktop HUD, a natural voice and a **"Hey Zen"** wake word. It runs your PC, **sees your screen and webcam**, fetches live information, and keeps your tasks, notes, routines and memories. For anything else, Gemini answers, and it can use every one of those skills itself.
+**Zen** is a hands-free AI assistant for Windows, with **Google Gemini** (free tier) as its brain. It has **103 skills**, an animated desktop HUD, a natural voice and a **"Hey Zen"** wake word. It runs your PC, **sees your screen and webcam**, fetches live information, and keeps your tasks, notes, routines and memories. For anything else, Gemini answers, and it can use every one of those skills itself.
 
 > "Hey Zen, what's this error on my screen?" · "Good morning" · "Study mode" · "Remind me to drink water in 20 minutes" · "Is it a good day for a walk?" (Gemini checks the weather, then answers)
 
@@ -8,7 +8,7 @@ Created by **Warda Rehman**.
 
 ## What makes it different
 - **It sees.** Gemini can look at your screen ("explain this error", "summarise this page") or through the webcam ("what am I holding?").
-- **It acts.** Gemini can call any of the 96 skills (and search the web quietly, without opening anything) to get things done, not just talk about them.
+- **It acts.** Gemini can call any of the 103 skills (and search the web quietly, without opening anything) to get things done, not just talk about them.
 - **It's fast.** Common commands are matched instantly and for free. Gemini's answers are spoken sentence by sentence as they stream in, and phrases Zen has said before play instantly from a cache.
 - **It's hands-free.** Say "Hey Zen", then ask follow-ups without the wake word. The wake word runs offline, and saying "Zen" also interrupts it.
 - **It remembers.** Long-term memories, reminders and alarms that survive restarts, focus-time tracking, and routines you create just by asking.
@@ -75,6 +75,12 @@ Say "bye" to stop, "stop" to cut Zen off. To see every skill: `python skills.py`
 
 Optional settings for `.env`: `ZEN_VOICE_NAME` (any edge-tts voice, default `en-GB-RyanNeural`), `ZEN_VOICE_RATE` (-10 to 10), `ZEN_NEURAL_VOICE=off` (use the Windows voice), `ZEN_WAKE_THRESHOLD` (custom wake-word models only: 0 to 1, default 0.5; lower is more sensitive), `ZEN_SPOTTER_MODEL` (folder of a different Vosk model), `ZEN_LANGUAGE` (speech recognition language, default `en-IN`).
 
+## Your own knowledge base (RAG)
+`knowledge.py` lets Zen answer from your own files: lecture notes, assignments, PDFs, Word files, code. Say **"learn the file lecture 3.pdf"** (or drop files in the folder that **"open my knowledge folder"** opens), then ask **"when is my OS quiz?"** or **"search my notes for deadlocks"**. Zen splits each file into short passages and stores an embedding (a list of numbers capturing the meaning) for each one, so it finds the right passage even when you use different words, and says which file the answer came from. Your notes and memories are searched the same way. Embeddings come from Ollama on your laptop when it's installed (private and offline), otherwise from Gemini's free embedding model, otherwise plain keyword matching.
+
+## The offline brain (Ollama)
+`local_brain.py` runs a small open model (Qwen, Llama or Gemma) on your laptop with [Ollama](https://ollama.com): free, private, no internet needed. Zen uses it automatically when Gemini can't answer (no internet, or the free per-minute limit is used up). Say **"set up the offline brain"** once to download it (about 1.5 GB), **"use the offline brain"** to keep everything on the laptop, **"use Gemini"** for online only, or **"use automatic mode"** for both. Small models are slow when they have to read every skill, so for each question Zen offers only the ten skills that best match it.
+
 ## Places, routes and traffic
 All free, in `places.py`:
 - **"Where am I?"** Your street and area from Windows location (usually within about 100 metres), or your city from the internet connection if Windows location is off.
@@ -132,7 +138,7 @@ Other options:
 ```bash
 python -m unittest discover tests -v
 ```
-74 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, eye contact (with a fake camera; the real webcam is never opened), and Gemini's tool loop (using a fake Gemini, so no internet or quota is used).
+83 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, eye contact (with a fake camera; the real webcam is never opened), and Gemini's tool loop (using a fake Gemini, so no internet or quota is used).
 
 ## Project structure
 | File | Purpose |
@@ -144,10 +150,12 @@ python -m unittest discover tests -v
 | `voice.py` | Neural voice with streaming, parallel synthesis and a phrase cache |
 | `listener.py` | Always-open microphone, wake word, speech to text |
 | `router.py` | Matches spoken commands to skills instantly |
-| `skills.py` | All 96 skills, also offered to Gemini as tools |
+| `skills.py` | All 103 skills, also offered to Gemini as tools |
 | `life.py` | Life and trust tools: predictions, rulebook, forgetting, incognito, time capsules, people, anniversaries, interrupt budget |
 | `eyes.py` | Eye contact: the webcam and MediaPipe find your head so the avatar looks at you (only when you turn it on) |
 | `places.py` | Exact location, nearby places, shortest routes, live traffic, maps |
+| `knowledge.py` | Knowledge base (RAG): reads your documents and searches them, your notes and memories by meaning |
+| `local_brain.py` | The offline brain: a small open model through Ollama, with a few fitting skills per question |
 | `mind.py` | Free, offline "thinking" for the frontend: the mood of a reply, the 3D memory map, related memories |
 | `brain.py` | Gemini: streaming answers, tool use, vision, backup models when the free per-minute limit is reached, friendly errors (no extra package needed) |
 | `tests/` | Offline tests |

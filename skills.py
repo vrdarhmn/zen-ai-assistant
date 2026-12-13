@@ -1766,6 +1766,8 @@ def capabilities():
 import life  # noqa: E402  registers the life and trust skills (predictions, rulebook, capsules...)
 import eyes  # noqa: E402  registers eye contact (the particle entity looks at you via the webcam)
 import places  # noqa: E402  exact location, nearby places, routes and traffic
+import knowledge  # noqa: E402  RAG: search your own documents, notes and memories by meaning
+import local_brain  # noqa: E402  the offline brain (Ollama): setup and choosing the brain
 
 if __name__ == "__main__":
     print(f"{len(SKILLS)} skills:")

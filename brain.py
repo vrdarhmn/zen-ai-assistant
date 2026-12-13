@@ -63,7 +63,8 @@ BAD_KEY = "My Gemini key was refused. Please check the GEMINI_API_KEY line in th
 _history = []
 _state = {"model": None, "backups": None, "search": WEB_SEARCH,
           "think": {},    # per model: "minimal" (default) -> "low" -> None if a model refuses a level
-          "cool": {}}     # model -> time when its per-minute allowance is back
+          "cool": {},     # model -> time when its per-minute allowance is back
+          "mode": os.getenv("ZEN_BRAIN", "auto").lower()}   # auto: Gemini, then the offline brain; or "local" / "online"
 
 
 def _key():
@@ -285,8 +286,12 @@ def ask(prompt, on_tool=None, on_text=None):
     on_text(chunk) receives reply text as it streams in, so it can be spoken right away.
     on_tool(name, args) is called before each skill runs (e.g. to show progress).
     """
+    import local_brain
+    if _state["mode"] == "local" or (not available() and _state["mode"] != "online" and local_brain.available()):
+        return local_brain.ask(prompt, on_tool, on_text)
     if not available():
         return NOT_SIGNED_IN
+    offline = lambda message: _offline(answered, message, prompt, on_tool, on_text)
     if len(_history) >= MAX_HISTORY_MESSAGES:
         reset()
     _history.append({"role": "user", "parts": [{"text": prompt}]})
@@ -297,7 +302,7 @@ def ask(prompt, on_tool=None, on_text=None):
         model = _active()
         if model is None:   # every model used its free allowance for this minute
             wait = max(1, int(min(_state["cool"].values()) - time.time()))
-            return _fail(answered, f"I've used up my free Gemini questions for the moment. Please try again in {wait} seconds.")
+            return offline(f"I've used up my free Gemini questions for the moment. Please try again in {wait} seconds.")
         try:
             parts, finish, blocked = _stream(on_text, model)
         except BrainError as e:
@@ -333,12 +338,12 @@ def ask(prompt, on_tool=None, on_text=None):
                 switches += 1
                 continue
             if e.status == 429:
-                return _fail(answered, "I've used up my free Gemini questions for the moment. Please try again in a minute.")
+                return offline("I've used up my free Gemini questions for the moment. Please try again in a minute.")
             if e.status >= 500:
-                return _fail(answered, "Gemini is having trouble right now. Please try again in a moment.")
+                return offline("Gemini is having trouble right now. Please try again in a moment.")
             return _fail(answered, f"My brain returned an error, status {e.status}. Please try again.")
         except (urllib.error.URLError, socket.timeout, TimeoutError, ConnectionError):
-            return _fail(answered, "I can't connect to the internet right now. Please check your connection.")
+            return offline("I can't connect to the internet right now. Please check your connection.")
 
         if blocked or finish in ("SAFETY", "PROHIBITED_CONTENT", "BLOCKLIST", "SPII", "RECITATION"):
             return _fail(answered, "Sorry, I can't help with that one.")
@@ -359,6 +364,19 @@ def ask(prompt, on_tool=None, on_text=None):
         rounds += 1
         if rounds >= MAX_TOOL_ROUNDS:
             return "That took more steps than I expected, so I stopped. Please try asking another way."
+
+
+def _offline(answered, message, prompt, on_tool, on_text):
+    """Gemini can't answer: let the offline brain answer instead, if it's installed and nothing ran yet."""
+    import local_brain
+    reply = _fail(answered, message)
+    if not answered and _state["mode"] != "online" and local_brain.available():
+        return local_brain.ask(prompt, on_tool, on_text)
+    return reply
+
+
+def set_mode(mode):
+    _state["mode"] = mode
 
 
 def _fail(answered, message):

@@ -36,6 +36,16 @@ ROUTES = [
     (r"\b(?:what can you do|what are your (?:skills|features)|help me|^help)$", "capabilities", {}, {}, None),
     (r"^(?:what(?:'s| is) the )?(?:current )?time(?: is it)?(?: now)?$|^what time is it|\bwhat(?:'s| is) (?:the |today'?s )?(?:date|day)\b|\bwhat day is (?:it|today)", "get_time_and_date", {}, {}, None),
 
+    # the offline brain (local_brain.py) and the knowledge base (knowledge.py)
+    (r"\b(?:set ?up|install|download) (?:the |your |my )?(?:offline|local) (?:brain|ai|model)\b", "setup_offline_brain", {}, {}, None),
+    (r"\b(?:use|switch to|go to) (?:the |your )?(?:offline|local) (?:brain|ai|model|mode)\b|^go offline$", "choose_brain", {"mode": "offline"}, {}, None),
+    (r"\b(?:use|switch to|go back to) (?:the )?(?:online (?:brain|ai|mode)|gemini)(?: only)?\b|^go online$", "choose_brain", {"mode": "online"}, {}, None),
+    (r"\b(?:use|switch to) (?:the )?(?:automatic|auto) (?:brain|mode)\b", "choose_brain", {"mode": "auto"}, {}, None),
+    (r"^(?:learn|read|study|add|remember) (?:the |my )?(?:file|document|pdf|notes? file|doc) (?P<file>.+?)(?: to (?:my|the) knowledge(?: base)?)?$", "learn_document", {}, {}, None),
+    (r"\b(?:open|show) (?:my |the )?knowledge (?:folder|base folder)\b", "open_knowledge_folder", {}, {}, None),
+    (r"\b(?:what(?:'s| is) in|list|show) (?:my |the )?(?:knowledge base|documents|knowledge)\b|^what documents do (?:i|you) have", "list_documents", {}, {}, None),
+    (r"^(?:search|check|look in) (?:my |the )?(?:documents|notes|files|knowledge(?: base)?|lecture notes) (?:for|about) (?P<question>.+)$", "search_my_documents", {}, {}, None),
+    (r"^(?:forget|remove|delete) (?:the )?document (?P<name>.+)$", "forget_document", {}, {}, None),
     # places (places.py): what's nearby, directions, traffic, maps
     (r"^(?:please )?show (?:me )?(?:it|that|the (?:route|way|directions)(?: to (?P<destination>.+?))?|(?:the )?(?:way|route|directions) to (?P<destination2>.+?)|(?P<destination3>.+?)) on (?:the |a )?map$",
      "show_on_map", {}, {}, lambda g: {"destination": g.get("destination") or g.get("destination3") or "it"}),

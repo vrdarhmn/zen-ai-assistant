@@ -844,7 +844,7 @@ class TestGeminiBrain(TempData):
         brain.reset()
         self.old = (brain._request, brain._state.copy(), os.environ.get("GEMINI_API_KEY"))
         os.environ["GEMINI_API_KEY"] = "test-key-not-real"
-        brain._state.update(model="gemini-test", backups=[], search=True, think={}, cool={})
+        brain._state.update(model="gemini-test", backups=[], search=True, think={}, cool={}, mode="online")
         self.bodies, self.replies = [], []
 
         self.urls = []
@@ -1055,3 +1055,125 @@ class TestPlaces(unittest.TestCase):
                 self.assertEqual(router.route(text).skill, skill_name)
         self.assertEqual(router.route("how do I get to Frere Hall on foot").args["mode"], "walking")
         self.assertIsNone(router.route("what is the best way to learn python"))
+
+
+class TestKnowledge(TempData):
+    """RAG over your own files. Keyword mode here, so no internet or Ollama is needed."""
+
+    def setUp(self):
+        super().setUp()
+        import knowledge
+        self.k = knowledge
+        self.old_embedder = knowledge.embedder
+        knowledge.embedder = lambda: None
+
+    def tearDown(self):
+        self.k.embedder = self.old_embedder
+        super().tearDown()
+
+    def write(self, name, text):
+        os.makedirs(self.k.folder(), exist_ok=True)
+        with open(os.path.join(self.k.folder(), name), "w", encoding="utf-8") as f:
+            f.write(text)
+
+    def test_chunks_overlap_and_cover_everything(self):
+        text = " ".join(f"Sentence number {i} is about topic {i % 7}." for i in range(300))
+        parts = self.k.chunks_of(text)
+        self.assertGreater(len(parts), 5)
+        self.assertTrue(all(len(p) <= self.k.CHUNK for p in parts))
+        self.assertIn("Sentence number 299", parts[-1])
+
+    def test_answers_from_the_right_file(self):
+        self.write("os lecture 5.txt", "Deadlocks need four Coffman conditions: mutual exclusion, hold and wait, "
+                                       "no preemption and circular wait. Quiz 2 is on 18 December.")
+        self.write("recipes.md", "Biryani needs basmati rice, chicken, yoghurt and fried onions.")
+        out = skills.run("search_my_documents", {"question": "what are the coffman conditions for deadlocks"})
+        self.assertTrue(out.startswith("Passages from your files: [os lecture 5.txt"))
+        self.assertIn("biryani", skills.run("search_my_documents", {"question": "biryani rice"}).lower())
+        self.assertIn("2 documents", skills.run("list_documents"))
+
+    def test_memories_are_searchable_but_not_in_incognito(self):
+        skills.run("remember", {"fact": "my favourite subject is operating systems"})
+        self.assertIn("my memories", skills.run("search_my_documents", {"question": "favourite subject"}))
+
+    def test_learn_and_forget_a_document(self):
+        import tempfile
+        src = os.path.join(tempfile.mkdtemp(), "Notes Week 3.md")
+        with open(src, "w", encoding="utf-8") as f:
+            f.write("Normalisation removes redundancy: first, second and third normal form.")
+        self.assertIn("I've read Notes Week 3.md", skills.run("learn_document", {"file": src}))
+        self.assertTrue(os.path.exists(src))   # the original stays where it was
+        self.assertIn("normal form", skills.run("search_my_documents", {"question": "normalisation"}))
+        self.assertIn("Removed Notes Week 3.md", skills.run("forget_document", {"name": "week 3"}))
+        self.assertTrue(os.path.exists(src))
+
+    def test_reads_word_files(self):
+        import zipfile
+        path = os.path.join(self.k.folder(), "cv.docx")
+        os.makedirs(self.k.folder(), exist_ok=True)
+        with zipfile.ZipFile(path, "w") as z:
+            z.writestr("word/document.xml", "<w:document><w:body><w:p><w:r><w:t>Warda Rehman</w:t></w:r></w:p>"
+                                            "<w:p><w:r><w:t>BS Computer Science</w:t></w:r></w:p></w:body></w:document>")
+        self.assertEqual(self.k.read_text(path).split(), ["Warda", "Rehman", "BS", "Computer", "Science"])
+
+
+class TestOfflineBrain(unittest.TestCase):
+    """A fake Ollama stands in, so no model has to be installed."""
+
+    def setUp(self):
+        import local_brain
+        self.lb = local_brain
+        local_brain.reset()
+        self.saved = (local_brain.models, local_brain._chat)
+        local_brain.models = lambda: ["embeddinggemma:latest", "llama3.2:3b", "qwen3:1.7b"]
+
+    def tearDown(self):
+        self.lb.models, self.lb._chat = self.saved
+        self.lb.reset()
+
+    def test_picks_a_chat_model_not_an_embedding_model(self):
+        self.assertEqual(self.lb.model(), "qwen3:1.7b")
+
+    def test_offers_only_fitting_skills(self):
+        names = [s.name for s in self.lb.pick_tools("find food near me")]
+        self.assertIn("nearby_places", names)
+        self.assertLessEqual(len(names), self.lb.TOOLS_PER_QUESTION)
+        self.assertNotIn("empty_recycle_bin", names)
+
+    def test_uses_a_skill_then_answers(self):
+        replies = [("", [{"function": {"name": "flip_coin", "arguments": {}}}]), ("It's heads.", [])]
+        seen_tools = []
+
+        def fake_chat(messages, tools, on_text):
+            seen_tools.append([t["function"]["name"] for t in tools])
+            return replies.pop(0)
+        self.lb._chat = fake_chat
+        self.assertEqual(self.lb.ask("flip a coin"), "It's heads.")
+        self.assertIn("flip_coin", seen_tools[0])
+        self.assertEqual([m["role"] for m in self.lb._history], ["user", "assistant", "tool", "assistant"])
+
+    def test_gemini_falls_back_to_the_offline_brain(self):
+        import brain
+        import urllib.error
+        saved = (brain._request, dict(brain._state), os.environ.get("GEMINI_API_KEY"))
+        os.environ["GEMINI_API_KEY"] = "test-key-not-real"
+        brain._state.update(model="gemini-test", backups=[], search=False, think={}, cool={}, mode="auto")
+
+        def offline(*a, **k):
+            raise urllib.error.URLError("no internet")
+            yield
+        brain._request = offline
+        self.lb._chat = lambda messages, tools, on_text: ("Offline answer.", [])
+        try:
+            self.assertEqual(brain.ask("hello"), "Offline answer.")
+            brain._state["mode"] = "online"   # online only: no fallback
+            self.assertIn("can't connect", brain.ask("hello"))
+        finally:
+            brain._request, state, key = saved
+            brain._state.clear()
+            brain._state.update(state)
+            if key is None:
+                os.environ.pop("GEMINI_API_KEY", None)
+            else:
+                os.environ["GEMINI_API_KEY"] = key
+            brain.reset()
