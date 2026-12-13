@@ -87,6 +87,8 @@ All free, in `places.py`:
 - **"Food near me"**, "pizza places near me", "hotels nearby", "nearest pharmacy", "universities nearby", or **"what's near me"** for the nearest of each kind (food, cafe, shops, groceries, hotel, university, hospital, pharmacy, ATM, petrol, mosque, park). Data from OpenStreetMap, with a backup source when its places servers are busy.
 - **"Directions to Frere Hall"**, "how do I get to Karachi University by bike", "shortest route to number 2 on foot": the shortest route, how long it takes, the fastest alternative and the first turns.
 - **"Traffic to Saddar"**: live travel time and traffic delay with a free [TomTom](https://developer.tomtom.com) key (`TOMTOM_API_KEY` in `.env`). **"Show it on the map"** opens Google Maps with the route and live traffic.
+- **In the window:** a radar card with you in the middle and each place as a glowing dot at its real direction and distance (north is up), a numbered list beside it, and a route card with the distance, the travel time and the traffic delay. Click it to close it.
+- Follow-ups work: "directions to number 1", then "how long to walk there?", then "show it on the map".
 
 Your position is only sent to these map services when you ask a location question; Zen doesn't track you in the background.
 
@@ -138,7 +140,7 @@ Other options:
 ```bash
 python -m unittest discover tests -v
 ```
-83 offline tests cover the command router (70+ example phrases), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, eye contact (with a fake camera; the real webcam is never opened), and Gemini's tool loop (using a fake Gemini, so no internet or quota is used).
+92 offline tests cover the command router (70+ example phrases, plus two commands in one sentence), places and routes (with fake map services), reminders at a clock time ("tomorrow at 9am"), wake-name spotting, maths, tasks, notes, memory, routines, focus sessions, reminders that survive restarts, the safety confirmations, the link to the Unity frontend, the memory map and mood reading, the life and trust tools, eye contact (with a fake camera; the real webcam is never opened), and Gemini's tool loop (using a fake Gemini, so no internet or quota is used).
 
 ## Project structure
 | File | Purpose |
