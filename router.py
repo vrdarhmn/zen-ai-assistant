@@ -113,6 +113,7 @@ ROUTES = [
     (r"\b(?:start|begin) (?:a |the )?(?:focus|pomodoro|study) (?:session|timer)(?: for (?P<minutes>\d+) minutes?)?|\bpomodoro\b", "start_focus", {}, {}, None),
     (r"\bfocus for (?P<minutes>\d+) minutes?", "start_focus", {}, {}, None),
     (r"\b(?:stop|end|cancel) (?:the |my )?(?:focus|pomodoro|study) (?:session|timer)", "stop_focus", {}, {}, None),
+    (r"\b(?:how (?:much|long) (?:focus time|time) (?:is )?left(?: (?:in|on|for) (?:my |the |this )?(?:focus|session|focus session))?\??$|how long (?:until|till|before) (?:my |the )?break|time left (?:in|on) (?:my |the )?focus)", "focus_stats", {"period": "today"}, {}, None),
     (r"\bhow (?:long|much) (?:have i|did i) (?:focus|stud)(?:ied|y|ed)(?P<period> today| this week)?", "focus_stats", {}, {}, lambda g: {"period": "today" if "today" in (g.get("period") or "").lower() else "week"}),
     (r"\b(?:list|show|what are) (?:my )?routines", "list_routines", {}, {}, None),
     (r"^(?:start |begin |activate |enter |turn on )?(?:the )?(?P<name>[a-z]+(?: [a-z]+)?) (?:mode|routine)$", "start_routine", {}, {}, None),

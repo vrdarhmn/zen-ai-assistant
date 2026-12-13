@@ -1707,9 +1707,21 @@ def stop_focus():
     return f"Focus session stopped. You focused for {_span(done * 60)}."
 
 
-@skill("Tell the user how long they've focused (from focus sessions) today, this week, or in total.",
+@skill("Tell the user how much of the current focus session is left, and how long they've focused "
+       "(from focus sessions) today, this week, or in total.",
        {"period": {"type": "string", "enum": ["today", "week", "all"]}})
 def focus_stats(period="week"):
+    now_part = ""
+    if _focus["entry"] in _timers:
+        left = (_focus["entry"]["due"] - datetime.datetime.now()).total_seconds()
+        now_part = f"Your focus session has {_span(max(1, left))} to go. "
+    history = _focus_history(period)
+    if now_part and history.startswith("No focus sessions"):
+        return now_part.strip()   # this is the first session: nothing to add
+    return now_part + history
+
+
+def _focus_history(period):
     today = datetime.date.today()
     since = {"today": today, "week": today - datetime.timedelta(days=6)}.get(period, datetime.date.min)
     minutes = _focus_minutes(since)
