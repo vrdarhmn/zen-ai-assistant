@@ -350,16 +350,80 @@ def set_timer(minutes, label=""):
     return f"Okay, {name} set for {_span(seconds)}."
 
 
-@skill("Remind the user about something after a number of minutes. Saved, so it survives restarting Zen.",
+@skill("Remind the user about something, either after a number of minutes or at a day and clock time. "
+       "For a clock time or a day, pass `at` exactly as the user said it (e.g. 'tomorrow 9am', 'friday 5 pm', "
+       "'8:30 pm') and do NOT work out minutes yourself. Saved, so it survives restarting Zen.",
        {"message": {"type": "string", "description": "What to remind them about."},
-        "minutes": {"type": "number", "description": "How many minutes from now."}},
-       required=["message", "minutes"])
-def set_reminder(message, minutes):
-    seconds = float(_number(minutes, 0)) * 60
+        "minutes": {"type": "number", "description": "How many minutes from now (only for 'in N minutes/hours')."},
+        "at": {"type": "string", "description": "A day and/or clock time, e.g. 'tomorrow 9am', 'tonight 8 pm', 'monday 10:30'."}},
+       required=["message"])
+def set_reminder(message, minutes=0, at=""):
+    now = datetime.datetime.now()
+    if str(at).strip():
+        due = _parse_when(at, now)
+        if not due:
+            return f"I couldn't understand the time {at}. Try something like 'tomorrow at 9 am'."
+        seconds = (due - now).total_seconds()
+    else:
+        seconds = float(_number(minutes, 0)) * 60
     if seconds <= 0:
         return "Please tell me when to remind you."
     _schedule(seconds, f"Reminder: {message}", persist=True, label=str(message))
+    if str(at).strip():
+        return f"Okay, I'll remind you to {message} {_say_when(due, now)}."
     return f"Okay, I'll remind you to {message} in {_span(seconds)}."
+
+
+WEEKDAYS = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
+
+
+def _parse_when(text, now=None):
+    """'tomorrow 9am', 'tonight at 8', 'friday 5 pm', '8:30 pm', 'day after tomorrow 10' -> a future datetime."""
+    now = now or datetime.datetime.now()
+    t = " " + str(text).lower().replace(",", " ") + " "
+    day, named = now.date(), False
+    if "day after tomorrow" in t:
+        day, named = day + datetime.timedelta(days=2), True
+        t = t.replace("day after tomorrow", " ")
+    elif "tomorrow" in t:
+        day, named = day + datetime.timedelta(days=1), True
+        t = t.replace("tomorrow", " ")
+    else:
+        for i, name in enumerate(WEEKDAYS):
+            if re.search(rf"\b(?:next |this |on )?{name}\b", t):
+                ahead = (i - now.weekday()) % 7 or 7
+                day, named = day + datetime.timedelta(days=ahead), True
+                t = re.sub(rf"\b(?:next |this |on )?{name}\b", " ", t)
+                break
+    evening = bool(re.search(r"\b(?:tonight|evening|night)\b", t))
+    morning = bool(re.search(r"\bmorning\b", t))
+    t = re.sub(r"\b(?:today|tonight|this|in the|at|on|morning|evening|night|afternoon|o'?clock)\b", " ", t)
+    clock = _parse_clock(t.strip()) if t.strip() else ((20, 0) if evening else (9, 0) if morning or named else None)
+    if not clock:
+        return None
+    hour, minute = clock
+    has_ampm = re.search(r"[ap]\.?\s*m", str(text).lower())
+    if not has_ampm and hour < 12 and (evening or re.search(r"\bafternoon\b", str(text).lower())):
+        hour += 12   # "tonight at 8" is 8 pm
+    due = datetime.datetime.combine(day, datetime.time(hour, minute))
+    if due <= now:
+        if not named and not has_ampm and hour < 12 and due + datetime.timedelta(hours=12) > now:
+            due += datetime.timedelta(hours=12)   # "at 5" said at 3 pm means 5 pm
+        elif not named:
+            due += datetime.timedelta(days=1)
+        else:
+            return None
+    return due
+
+
+def _say_when(due, now):
+    clock = due.strftime("%I:%M %p").lstrip("0").replace(":00", "")
+    days = (due.date() - now.date()).days
+    if days == 0:
+        return f"today at {clock}"
+    if days == 1:
+        return f"tomorrow at {clock}"
+    return f"on {due.strftime('%A')} at {clock}"
 
 
 def _parse_clock(text):

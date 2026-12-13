@@ -1110,6 +1110,36 @@ class TestUserTestFixes(unittest.TestCase):
         self.assertEqual(brain._with_side_talk("x"), "x")
 
 
+class TestRound3Fixes(unittest.TestCase):
+    def test_reminder_at_a_clock_time(self):
+        import datetime
+        now = datetime.datetime(2026, 12, 13, 5, 35)   # a Sunday morning
+        self.assertEqual(skills._parse_when("tomorrow at 9am", now), datetime.datetime(2026, 12, 14, 9, 0))
+        self.assertEqual(skills._parse_when("tonight at 8", now), datetime.datetime(2026, 12, 13, 20, 0))
+        self.assertEqual(skills._parse_when("at 5", now), datetime.datetime(2026, 12, 13, 17, 0))
+        self.assertEqual(skills._parse_when("friday 5 pm", now), datetime.datetime(2026, 12, 18, 17, 0))
+        self.assertEqual(skills._parse_when("5 am", now), datetime.datetime(2026, 12, 14, 5, 0))
+        cmd = router.route("remind me tomorrow at 9am to submit the assignment")
+        self.assertEqual((cmd.skill, cmd.args), ("set_reminder", {"at": "tomorrow at 9am", "message": "submit the assignment"}))
+        cmd = router.route("remind me to call mom at 8 pm")
+        self.assertEqual(cmd.args, {"message": "call mom", "at": "at 8 pm"})
+        self.assertEqual(router.route("remind me to drink water in 10 minutes").args, {"message": "drink water", "minutes": 10})
+
+    def test_two_commands_in_one_sentence(self):
+        self.assertEqual(router.split_commands("set a timer for 10 minutes and add buy milk to my tasks"),
+                         ["set a timer for 10 minutes", "add buy milk to my tasks"])
+        for text in ("add bread and butter to my tasks", "take a note that bread and milk are finished",
+                     "search for salt and pepper", "pros and cons of python"):
+            with self.subTest(text=text):
+                self.assertIsNone(router.split_commands(text))
+
+    def test_malls_are_not_grocery_stores(self):
+        import places
+        self.assertEqual(places.category_of("shopping malls"), "mall")
+        self.assertEqual(places.category_of("coffee shop"), "cafe")
+        self.assertEqual(places.category_of("shops"), "shopping")
+
+
 class TestKnowledge(TempData):
     """RAG over your own files. Keyword mode here, so no internet or Ollama is needed."""
 

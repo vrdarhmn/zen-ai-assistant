@@ -29,6 +29,9 @@ def _seconds_to_minutes(g):
 
 
 UNIT = r"(?P<amount>\d+(?:\.\d+)?|an?|one|two|three|four|five|ten|fifteen|twenty|thirty|half an?) (?P<unit>seconds?|minutes?|mins?|hours?)"
+_DAY = r"(?:today|tonight|tomorrow(?: morning| evening| night)?|day after tomorrow|(?:on |next |this )?(?:monday|tuesday|wednesday|thursday|friday|saturday|sunday))"
+_CLOCK = r"(?:at )?\d{1,2}(?:[:.]\d{2})?(?: ?[ap]\.?m\.?)?"
+WHEN = rf"(?:{_DAY} {_CLOCK}|{_CLOCK}(?: {_DAY})?|{_DAY})"   # 'tomorrow at 9am', 'at 5 pm', 'friday'
 
 # (pattern, skill, fixed args, questions for missing args, optional prep function)
 # Order matters: specific phrases first, catch-all "open"/"close"/"search" last.
@@ -117,6 +120,8 @@ ROUTES = [
     # timers, reminders, alarms
     (rf"\b(?:set )?(?:a )?timer (?:for )?{UNIT}(?: (?:for|called) (?P<label>.+))?", "set_timer", {}, {}, _seconds_to_minutes),
     (rf"\b{UNIT} timer(?: (?:for|called) (?P<label>.+))?", "set_timer", {}, {}, _seconds_to_minutes),
+    (rf"\bremind me (?P<at>{WHEN}) (?:to |about )(?P<message>.+)$", "set_reminder", {}, {}, None),
+    (rf"\bremind me (?:to |about )?(?P<message>.+?) (?P<at>{WHEN})$", "set_reminder", {}, {}, None),
     (rf"\bremind me (?:to |about )?(?P<message>.+?) in {UNIT}$", "set_reminder", {}, {}, _seconds_to_minutes),
     (rf"\bremind me in {UNIT}(?: to| about)? (?P<message>.+)", "set_reminder", {}, {}, _seconds_to_minutes),
     (r"\b(?:set (?:an |the )?alarm|wake me up)(?: for| at)? (?P<time>[\d:. ]+(?:[ap]\.?m\.?)?)", "set_alarm", {}, {}, None),
@@ -189,7 +194,7 @@ ROUTES = [
     (r"\bjoke\b", "tell_joke", {}, {}, None),
 
     # tasks, notes, memory
-    (r"\badd (?P<task>.+?) to (?:my |the )?(?:to ?-?do|task) list", "add_task", {}, {}, None),
+    (r"\badd (?P<task>.+?) to (?:my |the )?(?:(?:to ?-?do|task) list|tasks|to ?-?dos)\b", "add_task", {}, {}, None),
     (r"\badd (?:a )?(?:new )?task(?: (?:to )?(?P<task>.+))?", "add_task", {}, {"task": "What's the task?"}, None),
     (r"\b(?:complete|finish|remove|delete|tick off|done with|mark) task (?P<which>.+?)(?: as done)?$", "complete_task", {}, {}, None),
     (r"\b(?:clear|delete|empty) (?:all )?(?:my )?(?:the )?(?:tasks|to ?-?do list)", "clear_tasks", {}, {}, None),
@@ -266,6 +271,23 @@ def route(text):
         args = {**fixed, **args}
         return Command(skill_name, args, {k: q for k, q in ask.items() if k not in args})
     return None
+
+
+def split_commands(text):
+    """'set a timer for 10 minutes and add milk to my tasks' -> both halves, when each half on its own
+    is a different built-in command. Otherwise None ('add bread and butter to my tasks' stays whole)."""
+    parts = re.split(r",? (?:and then|and also|then|and) ", _clean(text), maxsplit=1, flags=re.I)
+    if len(parts) != 2 or min(len(p.split()) for p in parts) < 2:
+        return None
+    first, second = route(parts[0]), route(parts[1])
+    if not first or not second or first.skill == second.skill:
+        return None
+    if first.skill in ("open_anything", "google_search", "web_search") or second.skill in ("open_anything", "google_search", "web_search"):
+        return None   # "search for salt and pepper" is one search
+    whole = route(text)
+    if whole and whole.skill not in (first.skill, second.skill):
+        return None   # the whole sentence means something else
+    return parts
 
 
 def execute(command):

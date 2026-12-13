@@ -195,6 +195,8 @@ ALIASES = {
     "police station": "police", "bus stop": "bus", "bus stops": "bus", "movies": "cinema", "cinemas": "cinema",
     "salons": "salon", "parlour": "salon", "bakery": "dessert", "ice cream": "dessert", "sweets": "dessert",
     "pizza": "food", "burger": "food", "biryani": "food", "everything": "everything", "anything": "everything",
+    "shopping mall": "mall", "shopping malls": "mall", "shopping centre": "mall", "shopping center": "mall",
+    "coffee shop": "cafe", "coffee shops": "cafe", "tea": "cafe", "chai": "cafe", "dhaba": "food",
 }
 FOOD_KINDS = {"pizza", "burger", "burgers", "biryani", "bbq", "chinese", "italian", "pakistani", "indian", "sushi",
               "shawarma", "chicken", "steak", "seafood", "karahi", "nihari", "haleem", "paratha", "sandwich", "pasta"}
@@ -217,6 +219,9 @@ def category_of(text):
         return t
     if t in ALIASES:
         return ALIASES[t]
+    for phrase in sorted((k for k in ALIASES if " " in k), key=len, reverse=True):   # "shopping malls" before "shopping"
+        if re.search(rf"\b{phrase}\b", t):
+            return ALIASES[phrase]
     for word in t.split():
         if word in CATEGORIES:
             return word

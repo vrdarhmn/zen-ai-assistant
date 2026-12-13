@@ -246,6 +246,12 @@ class Zen:
             self.say(pending)
             return True
 
+        both = router.split_commands(query)   # "set a timer for 10 minutes and add milk to my tasks"
+        if both:
+            for part in both:
+                self.handle(part)
+            return True
+
         command = router.route(query)
         life.trace_begin(query, "brain" if command is None else "instant")
         if command is None:
