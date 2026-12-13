@@ -170,6 +170,7 @@ namespace Zen
         {
             shownAt = Time.time;
             until = Time.time + seconds;
+            ZenEntity.Front = this;
         }
 
         // ---- places ------------------------------------------------------------------------------------
@@ -305,9 +306,10 @@ namespace Zen
         {
             if (card == null) return;
             float dt = Time.deltaTime, age = Time.time - shownAt;
-            bool show = Time.time < until;
+            bool show = Time.time < until && ZenEntity.Front == (object)this;
             group.alpha = Mathf.MoveTowards(group.alpha, show ? 1 : 0, dt * 4);
             group.blocksRaycasts = group.alpha > 0.5f;
+            if (show) ZenEntity.Covering.Add(this); else ZenEntity.Covering.Remove(this);
             if (group.alpha <= 0) return;
 
             sweep.localRotation = Quaternion.Euler(0, 0, -Time.time * 120);

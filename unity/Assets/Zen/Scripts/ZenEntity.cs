@@ -1,3 +1,4 @@
+using System.Collections.Generic;
 using UnityEngine;
 
 namespace Zen
@@ -24,6 +25,11 @@ namespace Zen
         public readonly float[] Bands = new float[8];
 
         /// <summary>How tightly it spirals right now (0 calm .. 1 reasoning), for tests and other views.</summary>
+        /// <summary>Cards that open over the entity (places, why) raise this, so the text stays readable.</summary>
+        public static readonly HashSet<object> Covering = new HashSet<object>();
+        /// <summary>The card opened last; it closes the others, so cards never pile up.</summary>
+        public static object Front;
+        float recede;
         public float Spiral => spiral;
         public float BloomAmount => bloom;
 
@@ -149,7 +155,8 @@ namespace Zen
             material.SetFloat(FlickerId, Flicker);
             material.SetFloat(SleepId, sleep);
             material.SetFloat(SizeId, 0.026f);
-            material.SetFloat(AlphaId, 1f - sleep * 0.45f);
+            recede = Mathf.MoveTowards(recede, Covering.Count > 0 ? 1 : 0, Time.deltaTime * 3);
+            material.SetFloat(AlphaId, (1f - sleep * 0.45f) * (1f - 0.85f * recede));
             material.SetVector(LookId, new Vector4(look.x, look.y, 0, 0));
             material.SetColor(ColorAId, Mood);
             material.SetColor(ColorBId, Color.Lerp(Mood, Color.white, 0.8f));

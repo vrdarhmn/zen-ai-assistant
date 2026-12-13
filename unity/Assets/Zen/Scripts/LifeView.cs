@@ -295,6 +295,7 @@ namespace Zen
             }
             whyAt = Time.time;
             whyUntil = Time.time + 18;
+            ZenEntity.Front = this;
             Post?.Glitch(0.5f);
         }
 
@@ -423,7 +424,8 @@ namespace Zen
             badge.alpha = hush * (0.75f + 0.25f * Mathf.Sin(Time.time * 2.4f));
 
             // why graph: nodes appear one after another, light runs along the links
-            bool showWhy = Time.time < whyUntil;
+            bool showWhy = Time.time < whyUntil && ZenEntity.Front == (object)this;
+            if (showWhy) ZenEntity.Covering.Add(this); else ZenEntity.Covering.Remove(this);
             whyGroup.alpha = Mathf.MoveTowards(whyGroup.alpha, showWhy ? 1 : 0, dt * 4);
             whyGroup.blocksRaycasts = whyGroup.alpha > 0.5f;
             for (int i = 0; i < whyNodes.Count; i++)
