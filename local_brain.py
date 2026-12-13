@@ -8,7 +8,7 @@ Small models are slow when they have to read every one of Zen's ~100 skills, so 
 each question Zen picks only the few skills that fit it best (it ranks them by how
 well their descriptions match the question) and offers just those.
 
-Models are downloaded once with Ollama, e.g.  ollama pull qwen3:1.7b
+Models are downloaded once with Ollama, e.g.  ollama pull qwen3.5:2b
 """
 
 import json
@@ -167,7 +167,7 @@ def ask(prompt, on_tool=None, on_text=None):
 
 # ---- skills -----------------------------------------------------------------------------
 
-RECOMMENDED = os.getenv("ZEN_LOCAL_PULL", "qwen3:1.7b")      # small enough for 8 GB of RAM, and it can use tools
+RECOMMENDED = os.getenv("ZEN_LOCAL_PULL", "qwen3.5:2b")      # newest small Qwen (2.7 GB): fits 8 GB of RAM, uses tools
 RECOMMENDED_EMBED = "embeddinggemma"                          # for searching your documents offline
 _pulling = {"busy": False}
 
@@ -200,7 +200,7 @@ def setup_offline_brain():
         finally:
             _pulling["busy"] = False
     threading.Thread(target=work, daemon=True).start()
-    return f"Downloading {RECOMMENDED} for offline answers, about one and a half gigabytes. I'll tell you when it's ready."
+    return f"Downloading {RECOMMENDED} for offline answers, about three gigabytes. I'll tell you when it's ready."
 
 
 def _ollama_running():
