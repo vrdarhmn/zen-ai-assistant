@@ -51,7 +51,10 @@ SYSTEM_PROMPT = (
     "with remember. For recent events, results or any fact you are unsure of, use the "
     "web_search tool (it reads results quietly). Only open things on Warda's screen "
     "(browser searches, websites, apps) when she asks for that. "
-    "Never invent tool results."
+    "Never invent tool results.\n\n"
+    "Language: always answer in English. Warda may speak English with a Pakistani accent, Urdu, Roman Urdu or a "
+    "mix, and speech recognition may mishear accented words: work out what she most likely meant and answer it, "
+    "in English. Only answer in another language when she explicitly asks you to."
 )
 
 MAX_HISTORY_MESSAGES = 60  # a long chat is started fresh

@@ -1249,6 +1249,8 @@ class TestAccents(unittest.TestCase):
             self.assertEqual(voice.choose_voice("girl"), "female")
             self.assertEqual(voice.voice_for("آپ کیسی ہیں"), "ur-PK-UzmaNeural")
             self.assertIsNone(voice.choose_voice("robot"))
+            self.assertEqual(voice.choose_voice("old"), "british")
+            self.assertEqual(voice.voice_for("Hello Warda"), "en-GB-RyanNeural")
             self.assertEqual(router.route("change your voice to british").args, {"voice": "british"})
         finally:
             voice._CHOICE_FILE, voice.VOICE_CHOICE, voice.NEURAL_VOICE = saved

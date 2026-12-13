@@ -24,8 +24,8 @@ import threading
 import time
 from concurrent.futures import ThreadPoolExecutor
 
-# Voices: (for English, for Urdu). The default is a South Asian English voice, and Urdu is read by a
-# Pakistani voice. "change your voice to female/male/british/american" picks another set.
+# Voices: (for English, for Urdu). The default is Ryan, a calm British voice; Urdu script (rare, since Zen
+# answers in English) is read by a Pakistani voice. "change your voice to female/desi/american" switches.
 VOICES = {
     "male": ("en-IN-PrabhatNeural", "ur-PK-AsadNeural"),
     "female": ("en-IN-NeerjaNeural", "ur-PK-UzmaNeural"),
@@ -40,9 +40,9 @@ def _load_choice():
     try:
         with open(_CHOICE_FILE, encoding="utf-8") as f:
             name = f.read().strip()
-        return name if name in VOICES else "male"
+        return name if name in VOICES else "british"
     except OSError:
-        return "male"
+        return "british"
 
 
 VOICE_CHOICE = _load_choice()
@@ -62,7 +62,9 @@ def choose_voice(name):
     global VOICE_CHOICE
     name = str(name).lower().strip()
     name = {"man": "male", "boy": "male", "pakistani": "male", "desi": "male", "woman": "female", "girl": "female",
-            "lady": "female", "english": "british", "uk": "british", "us": "american", "usa": "american"}.get(name, name)
+            "lady": "female", "english": "british", "uk": "british", "us": "american", "usa": "american",
+            "default": "british", "normal": "british", "old": "british", "previous": "british", "ryan": "british", "original": "british", "usual": "british"
+            }.get(name, name)
     if name not in VOICES:
         return None
     VOICE_CHOICE = name

@@ -1018,8 +1018,8 @@ def convert_currency(amount, from_currency, to_currency):
 
 
 
-@skill("Change Zen's speaking voice: 'male' (South Asian English, Pakistani Urdu; the default), 'female', "
-       "'british' or 'american'. Urdu is always read by a Pakistani voice. Remembered.",
+@skill("Change Zen's speaking voice: 'british' (Ryan, the default), 'male' (South Asian English), 'female' "
+       "(South Asian English) or 'american'. Remembered.",
        {"voice": {"type": "string", "enum": ["male", "female", "british", "american"]}}, required=["voice"])
 def change_voice(voice):
     import voice as speech
@@ -1027,7 +1027,7 @@ def change_voice(voice):
     if not chosen:
         return "I can speak as male, female, british or american. Which one?"
     return {"male": "Okay, this is my desi voice.", "female": "Okay, I'll speak with this voice now.",
-            "british": "Righto, British it is.", "american": "Okay, American voice it is."}[chosen]
+            "british": "Okay, I'm back to my usual voice.", "american": "Okay, American voice it is."}[chosen]
 
 # --------------------------------------------------------------------------
 # Fun

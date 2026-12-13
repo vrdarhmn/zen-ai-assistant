@@ -118,8 +118,9 @@ ROUTES = [
     (r"\b(?:list|show|what are) (?:my )?routines", "list_routines", {}, {}, None),
     (r"^(?:start |begin |activate |enter |turn on )?(?:the )?(?P<name>[a-z]+(?: [a-z]+)?) (?:mode|routine)$", "start_routine", {}, {}, None),
 
-    (r"\b(?:change|switch|set|use|make)(?: (?:your|the|a|ur))? voice(?: to| into)?(?: an?)? (?P<voice>male|female|man|woman|girl|boy|lady|british|american|english|pakistani|desi|uk|us|usa)\b(?: voice| one)?",
+    (r"\b(?:change|switch|set|use|make|go back|bring back)(?: to)?(?: (?:your|the|a|ur|my))? voice(?: to| into)?(?: an?| the| your)? (?P<voice>male|female|man|woman|girl|boy|lady|british|american|english|pakistani|desi|uk|us|usa|default|normal|old|previous|usual|ryan)\b(?: voice| one)?",
      "change_voice", {}, {}, None),
+    (r"\b(?:go back to|use|bring back|switch back to) (?:your |the |my )?(?P<voice>normal|old|previous|usual|default|british|original) voice", "change_voice", {}, {}, None),
     (r"\b(?:speak|talk) (?:in|with|like) (?:an? )?(?P<voice>male|female|man|woman|girl|boy|british|american|pakistani|desi)(?: voice| accent)?\b", "change_voice", {}, {}, None),
     # timers, reminders, alarms
     (rf"\b(?:set )?(?:a )?timer (?:for )?{UNIT}(?: (?:for|called) (?P<label>.+))?", "set_timer", {}, {}, _seconds_to_minutes),
